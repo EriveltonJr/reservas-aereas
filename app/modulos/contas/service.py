@@ -1,3 +1,6 @@
+import base64
+import binascii
+import re
 import secrets
 import threading
 from datetime import timedelta
@@ -5,13 +8,15 @@ from datetime import timedelta
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from app.banco import agora, sessao
+from app.banco import agora, iso_utc, sessao
 from app.contratos import UsuarioAutenticado
-from app.modulos.contas.models import ADMIN, CLIENTE, Sessao, Usuario
-from app.politicas import BLOQUEIO_LOGIN_MINUTOS, SESSAO_HORAS, TENTATIVAS_LOGIN
+from app.modulos.contas.models import ADMIN, CLIENTE, FotoPerfil, Sessao, Usuario
+from app.politicas import BLOQUEIO_LOGIN_MINUTOS, SESSAO_HORAS, TAMANHO_MAXIMO_FOTO_KB, TENTATIVAS_LOGIN
 from app.seguranca import gerar_hash_senha, hash_token, verificar_senha
 
 _HASH_FICTICIO = gerar_hash_senha(secrets.token_hex(16))
+DOMINIO_ENCERRADAS = "@contas.elvoo.invalid"
+CAMPOS_PERFIL = ("nome", "telefone", "data_nascimento", "documento", "cidade", "estado", "pais")
 
 
 class ContaJaExiste(Exception):
@@ -19,6 +24,18 @@ class ContaJaExiste(Exception):
 
 
 class CredenciaisInvalidas(Exception):
+    pass
+
+
+class ContaDesativada(Exception):
+    pass
+
+
+class OperacaoNaoPermitida(Exception):
+    pass
+
+
+class FotoInvalida(Exception):
     pass
 
 
@@ -30,6 +47,22 @@ class MuitasTentativas(Exception):
 
 def _publico(usuario: Usuario) -> dict:
     return {"id": usuario.id, "nome": usuario.nome, "email": usuario.email, "papel": usuario.papel}
+
+
+def gerar_senha_temporaria() -> str:
+    letras = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz") for _ in range(6))
+    numeros = "".join(secrets.choice("23456789") for _ in range(4))
+    return f"{letras}-{numeros}"
+
+
+def _tipo_da_imagem(conteudo: bytes) -> str | None:
+    if conteudo.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if conteudo.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if conteudo[:4] == b"RIFF" and conteudo[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 class ContaService:
@@ -56,6 +89,7 @@ class ContaService:
                 s.add(usuario)
             usuario.senha_hash = gerar_hash_senha(senha)
             usuario.papel = ADMIN
+            usuario.ativo = True
             s.commit()
             return _publico(usuario)
 
@@ -68,11 +102,14 @@ class ContaService:
             if usuario is None or not valida:
                 self._registrar_falha(email)
                 raise CredenciaisInvalidas
+            if not usuario.ativo:
+                raise ContaDesativada
             self._limpar_falhas(email)
             token = secrets.token_urlsafe(32)
             s.execute(delete(Sessao).where(Sessao.usuario_id == usuario.id, Sessao.expira_em < agora()))
             s.add(Sessao(token_hash=hash_token(token), usuario_id=usuario.id,
                          expira_em=agora() + timedelta(hours=SESSAO_HORAS)))
+            usuario.ultimo_acesso = agora()
             s.commit()
             return token, _publico(usuario)
 
@@ -86,11 +123,148 @@ class ContaService:
             linha = s.execute(
                 select(Usuario)
                 .join(Sessao, Sessao.usuario_id == Usuario.id)
-                .where(Sessao.token_hash == hash_token(token), Sessao.expira_em > agora())
+                .where(Sessao.token_hash == hash_token(token), Sessao.expira_em > agora(), Usuario.ativo.is_(True))
             ).scalar_one_or_none()
             if linha is None:
                 return None
             return UsuarioAutenticado(linha.id, linha.nome, linha.email, linha.papel)
+
+    def perfil(self, usuario_id: int) -> dict:
+        with sessao() as s:
+            usuario = s.get(Usuario, usuario_id)
+            tem_foto = s.get(FotoPerfil, usuario_id) is not None
+            return {
+                **_publico(usuario),
+                "telefone": usuario.telefone,
+                "data_nascimento": usuario.data_nascimento.isoformat() if usuario.data_nascimento else None,
+                "documento": usuario.documento,
+                "cidade": usuario.cidade,
+                "estado": usuario.estado,
+                "pais": usuario.pais,
+                "tem_foto": tem_foto,
+                "trocar_senha": usuario.trocar_senha,
+                "criado_em": iso_utc(usuario.criado_em),
+            }
+
+    def atualizar_perfil(self, usuario_id: int, dados: dict) -> dict:
+        with sessao() as s:
+            usuario = s.get(Usuario, usuario_id)
+            for campo in CAMPOS_PERFIL:
+                if campo in dados:
+                    setattr(usuario, campo, dados[campo])
+            s.commit()
+        return self.perfil(usuario_id)
+
+    def salvar_foto(self, usuario_id: int, imagem: str) -> None:
+        cabecalho, _, dados = imagem.partition(",")
+        if not re.fullmatch(r"data:image/(jpeg|png|webp);base64", cabecalho):
+            raise FotoInvalida("Envie uma imagem JPG, PNG ou WebP")
+        try:
+            conteudo = base64.b64decode(dados, validate=True)
+        except (binascii.Error, ValueError) as erro:
+            raise FotoInvalida("Imagem corrompida") from erro
+        if len(conteudo) > TAMANHO_MAXIMO_FOTO_KB * 1024:
+            raise FotoInvalida(f"A imagem deve ter no máximo {TAMANHO_MAXIMO_FOTO_KB} KB")
+        tipo = _tipo_da_imagem(conteudo)
+        if tipo is None:
+            raise FotoInvalida("O arquivo não é uma imagem JPG, PNG ou WebP válida")
+        with sessao() as s:
+            foto = s.get(FotoPerfil, usuario_id) or FotoPerfil(usuario_id=usuario_id)
+            foto.tipo, foto.conteudo, foto.atualizada_em = tipo, conteudo, agora()
+            s.add(foto)
+            s.commit()
+
+    def obter_foto(self, usuario_id: int) -> tuple[bytes, str] | None:
+        with sessao() as s:
+            foto = s.get(FotoPerfil, usuario_id)
+            return (foto.conteudo, foto.tipo) if foto else None
+
+    def remover_foto(self, usuario_id: int) -> None:
+        with sessao() as s:
+            s.execute(delete(FotoPerfil).where(FotoPerfil.usuario_id == usuario_id))
+            s.commit()
+
+    def alterar_senha(self, usuario_id: int, senha_atual: str, nova_senha: str, token_atual: str | None) -> None:
+        with sessao() as s:
+            usuario = s.get(Usuario, usuario_id)
+            if usuario is None or not verificar_senha(senha_atual, usuario.senha_hash):
+                raise CredenciaisInvalidas
+            if verificar_senha(nova_senha, usuario.senha_hash):
+                raise OperacaoNaoPermitida("A nova senha precisa ser diferente da atual")
+            usuario.senha_hash = gerar_hash_senha(nova_senha)
+            usuario.trocar_senha = False
+            outras = delete(Sessao).where(Sessao.usuario_id == usuario_id)
+            if token_atual:
+                outras = outras.where(Sessao.token_hash != hash_token(token_atual))
+            s.execute(outras)
+            s.commit()
+
+    def encerrar_conta(self, usuario_id: int, senha: str) -> None:
+        with sessao() as s:
+            usuario = s.get(Usuario, usuario_id)
+            if usuario is None or not verificar_senha(senha, usuario.senha_hash):
+                raise CredenciaisInvalidas
+            if usuario.papel == ADMIN:
+                raise OperacaoNaoPermitida("Contas de administrador não podem ser encerradas pelo site")
+            usuario.nome = "Conta encerrada"
+            usuario.email = f"encerrada-{usuario.id}{DOMINIO_ENCERRADAS}"
+            usuario.senha_hash = gerar_hash_senha(secrets.token_urlsafe(24))
+            usuario.ativo = False
+            for campo in CAMPOS_PERFIL[1:]:
+                setattr(usuario, campo, None)
+            s.execute(delete(FotoPerfil).where(FotoPerfil.usuario_id == usuario_id))
+            s.execute(delete(Sessao).where(Sessao.usuario_id == usuario_id))
+            s.commit()
+
+    def listar_usuarios(self) -> list[dict]:
+        with sessao() as s:
+            usuarios = s.scalars(select(Usuario).order_by(Usuario.id.desc()).limit(500))
+            return [
+                {
+                    **_publico(u),
+                    "ativo": u.ativo,
+                    "trocar_senha": u.trocar_senha,
+                    "telefone": u.telefone,
+                    "cidade": u.cidade,
+                    "estado": u.estado,
+                    "criado_em": iso_utc(u.criado_em),
+                    "ultimo_acesso": iso_utc(u.ultimo_acesso),
+                }
+                for u in usuarios
+                if not u.email.endswith(DOMINIO_ENCERRADAS)
+            ]
+
+    def definir_ativo(self, alvo_id: int, ativo: bool, admin: UsuarioAutenticado) -> dict:
+        if alvo_id == admin.id:
+            raise OperacaoNaoPermitida("Você não pode alterar a sua própria conta por aqui")
+        with sessao() as s:
+            usuario = s.get(Usuario, alvo_id)
+            if usuario is None or usuario.email.endswith(DOMINIO_ENCERRADAS):
+                raise OperacaoNaoPermitida("Conta não encontrada")
+            usuario.ativo = ativo
+            if not ativo:
+                s.execute(delete(Sessao).where(Sessao.usuario_id == alvo_id))
+            s.commit()
+            return {**_publico(usuario), "ativo": usuario.ativo}
+
+    def definir_senha_temporaria(self, alvo_id: int, admin: UsuarioAutenticado) -> tuple[str, dict]:
+        if alvo_id == admin.id:
+            raise OperacaoNaoPermitida("Para trocar a sua senha, use Minha conta")
+        with sessao() as s:
+            usuario = s.get(Usuario, alvo_id)
+            if usuario is None or usuario.email.endswith(DOMINIO_ENCERRADAS):
+                raise OperacaoNaoPermitida("Conta não encontrada")
+            if usuario.papel == ADMIN:
+                raise OperacaoNaoPermitida("A senha de administradores é definida pelo comando criar-admin")
+            senha = gerar_senha_temporaria()
+            usuario.senha_hash = gerar_hash_senha(senha)
+            usuario.trocar_senha = True
+            s.execute(delete(Sessao).where(Sessao.usuario_id == alvo_id))
+            s.commit()
+            email = usuario.email
+            conta = {**_publico(usuario), "ativo": usuario.ativo, "trocar_senha": True}
+        self._limpar_falhas(email)
+        return senha, conta
 
     def _verificar_bloqueio(self, email: str) -> None:
         limite = agora() - timedelta(minutes=BLOQUEIO_LOGIN_MINUTOS)

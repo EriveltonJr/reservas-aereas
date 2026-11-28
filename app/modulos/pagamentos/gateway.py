@@ -1,8 +1,14 @@
+CARTOES_APROVADOS = {"4242424242424242", "5555555555554444", "378282246310005"}
 CARTOES_RECUSADOS = {
     "4000000000000002": "Cartão recusado pelo banco emissor",
     "4000000000009995": "Saldo insuficiente",
     "4000000000000069": "Cartão bloqueado para compras online",
 }
+
+
+def cartao_de_teste(numero: str) -> bool:
+    """O ambiente acadêmico só aceita cartões de teste; números reais nunca são processados."""
+    return numero in CARTOES_APROVADOS or numero in CARTOES_RECUSADOS
 
 
 def somente_digitos(numero: str) -> str:

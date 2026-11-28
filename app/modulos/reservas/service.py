@@ -13,6 +13,7 @@ from app.eventos import (
     ReservaCancelada,
     ReservaConfirmada,
     ReservaCriada,
+    VooCancelado,
 )
 from app.modulos.reservas.models import CANCELADA, CONFIRMADA, PENDENTE, Reserva
 from app.politicas import CANCELAMENTO_GRATUITO_HORAS, PRAZO_PAGAMENTO_MINUTOS
@@ -41,6 +42,7 @@ def _reserva_dict(reserva: Reserva) -> dict:
     return {
         "id": reserva.id,
         "localizador": reserva.localizador,
+        "conta_id": reserva.conta_id,
         "voo_id": reserva.voo_id,
         "assento": reserva.assento,
         "passageiro_id": reserva.passageiro_id,
@@ -107,6 +109,14 @@ class ReservaService:
         motivo = "Cancelada pela companhia" if usuario.admin and reserva.conta_id != usuario.id else "Cancelada pelo cliente"
         self.bus.publicar(CancelamentoSolicitado(reserva_id, motivo))
         return self.obter(reserva_id)
+
+    def ao_voo_cancelado(self, evento: VooCancelado) -> None:
+        with sessao() as s:
+            ativas = list(s.scalars(
+                select(Reserva.id).where(Reserva.voo_id == evento.voo_id, Reserva.status.in_((PENDENTE, CONFIRMADA)))
+            ))
+        for reserva_id in ativas:
+            self.bus.publicar(CancelamentoSolicitado(reserva_id, f"{evento.motivo} (reembolso integral)"))
 
     def ao_pagamento_aprovado(self, evento: PagamentoAprovado) -> None:
         with sessao() as s:

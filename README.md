@@ -136,10 +136,12 @@ fotos), em HTML, CSS e JavaScript, sem bibliotecas.
 
 - **Página inicial:** carrossel de destaques, busca por origem, destino e data, voos com horários e duração, destinos em destaque e vantagens.
 - **Entrar e criar conta:** indicador de força da senha, mostrar ou ocultar senha e aceite dos termos e da política de privacidade.
+- **Minha conta:** foto de perfil, dados pessoais opcionais (telefone, nascimento, documento, cidade, estado e país), troca de senha e encerramento da conta.
 - **Compra:** mapa da cabine, dados do passageiro e checkout com cronômetro de 15 minutos e cartão simulado (há cartões de teste na própria tela).
 - **Área do cliente:** reservas com status, pagamento pendente, bilhete com localizador e cancelamento dentro da política.
 - **Notificações:** sino com contador e avisos de reserva criada, confirmada e cancelada.
-- **Painel do administrador:** métricas, cadastro de voos, alteração de preços, reservas, pagamentos e avisos de pagamento recebido, recusado e estorno.
+- **Painel do administrador:** métricas (ocupação, receita, estornos, clientes), cadastro de voos, alteração de preços, cancelamento de voo com estorno e aviso aos clientes, reservas por voo, pagamentos, gestão de clientes (desativar, reativar e gerar senha temporária para quem esqueceu a senha) e avisos de pagamento recebido, recusado e estorno.
+- **Ambiente acadêmico:** uma faixa avisa para usar só dados fictícios. Apenas cartões de teste são aceitos; um cartão real é bloqueado no navegador e recusado pela API, sem ser processado.
 - **Políticas:** tarifas, cancelamento e reembolso, bagagem, embarque, privacidade (LGPD) e termos.
 
 ## Segurança
@@ -156,6 +158,10 @@ fotos), em HTML, CSS e JavaScript, sem bibliotecas.
 | Método | Rota | Acesso | Descrição |
 |---|---|---|---|
 | `POST` | `/auth/cadastro`, `/auth/entrar`, `/auth/sair` | público | Conta e sessão |
+| `GET`, `PATCH` | `/auth/eu`, `/auth/eu/foto` | cliente | Perfil e foto |
+| `POST` | `/auth/senha`, `/auth/encerrar-conta` | cliente | Trocar senha e encerrar conta |
+| `GET`, `POST` | `/usuarios`, `/usuarios/{id}/desativar`, `/usuarios/{id}/senha-temporaria` | admin | Gestão de clientes e senha temporária |
+| `POST` | `/voos/{id}/cancelar` | admin | Cancelar voo com estorno |
 | `GET` | `/voos`, `/voos/{id}` | público | Voos à venda e mapa de assentos |
 | `POST`, `PATCH` | `/voos`, `/voos/{id}` | admin | Cadastrar voo e alterar preço |
 | `POST`, `GET` | `/reservas`, `/reservas/{id}` | cliente | Reservar e consultar |

@@ -131,11 +131,17 @@ async function api(metodo, rota, corpo) {
 
 const estado = {
   usuario: null,
+  versaoFoto: Date.now(),
   notificacoes: { itens: [], nao_lidas: 0 },
   ultimaNotificacao: 0,
   voos: new Map(),
 };
 let limpezas = [];
+let geracao = 0;
+const guardaTela = () => {
+  const minha = geracao;
+  return () => minha === geracao;
+};
 const aoSair = (funcao) => limpezas.push(funcao);
 
 async function carregarVoo(id) {
@@ -179,13 +185,14 @@ function desenharTopo() {
     </div>
     <div class="suspenso">
       <button class="botao claro pequeno" type="button" data-acao="alternar" data-alvo="painel-conta" aria-expanded="false">
-        ${icone("i-usuario")} ${primeiroNome}
+        ${u.tem_foto ? html`<img class="avatar" src="/auth/eu/foto?v=${estado.versaoFoto}" alt="">` : icone("i-usuario")} ${primeiroNome}
       </button>
       <div class="painel-suspenso menu-conta" id="painel-conta" hidden>
         <div class="quem"><strong>${u.nome}</strong>${u.papel === "ADMIN" ? html`<span class="selo-admin">ADMIN</span>` : ""}<small>${u.email}</small></div>
         ${u.papel === "ADMIN"
           ? html`<a href="#/admin">${icone("i-painel")} Painel administrativo</a>`
           : html`<a href="#/minhas-reservas">${icone("i-bilhete")} Minhas reservas</a>`}
+        <a href="#/conta">${icone("i-usuario")} Minha conta</a>
         <button type="button" data-acao="sair">${icone("i-sair")} Sair</button>
       </div>
     </div>`.valor;
@@ -266,6 +273,7 @@ const DESTINOS = [
 ];
 
 async function telaInicio(params) {
+  const viva = guardaTela();
   montar(html`
     <section class="carrossel" aria-roledescription="carrossel" aria-label="Destaques">
       ${SLIDES.map((s, i) => html`
@@ -337,6 +345,7 @@ async function telaInicio(params) {
   iniciarCarrossel();
   try {
     const voos = await api("GET", "/voos");
+    if (!viva()) return;
     estado.listaVoos = voos;
     voos.forEach((v) => estado.voos.set(v.id, Promise.resolve(v)));
     const cidades = [...new Set(voos.flatMap((v) => [v.origem, v.destino]))].sort();
@@ -345,6 +354,7 @@ async function telaInicio(params) {
     desenharDestinos();
     if (params.get("secao")) rolarPara(params.get("secao"));
   } catch (erro) {
+    if (!viva()) return;
     $("#lista-voos").innerHTML = html`<div class="vazio">${erro.message}</div>`.valor;
   }
 }
@@ -522,7 +532,7 @@ function avaliarSenha(senha) {
 }
 
 async function entrarComo(usuario, volta) {
-  estado.usuario = usuario;
+  estado.usuario = await api("GET", "/auth/eu").catch(() => usuario);
   estado.voos.clear();
   desenharTopo();
   await atualizarNotificacoes();
@@ -532,9 +542,11 @@ async function entrarComo(usuario, volta) {
 /* ---------- Escolha de assento ---------- */
 
 async function telaVoo(id) {
+  const viva = guardaTela();
   montar(html`<div class="container carregando">Carregando voo…</div>`);
   estado.voos.delete(id);
   const voo = await carregarVoo(id);
+  if (!viva()) return;
   if (!voo) {
     montar(html`<div class="container pagina"><div class="vazio">Voo não encontrado. <a href="#/">Ver voos disponíveis</a></div></div>`);
     return;
@@ -558,7 +570,7 @@ async function telaVoo(id) {
               <div class="mensagem erro" data-erro hidden></div>
               <div class="campo"><label for="p-nome">Nome completo (como no documento)</label><input id="p-nome" name="nome" required minlength="2" maxlength="120" value="${u.papel === "ADMIN" ? "" : u.nome}" autocomplete="name"></div>
               <div class="duas">
-                <div class="campo"><label for="p-documento">CPF ou passaporte</label><input id="p-documento" name="documento" required minlength="5" maxlength="30" pattern="[A-Za-z0-9.\\-]{5,30}"><small>Letras, números, ponto e hífen</small></div>
+                <div class="campo"><label for="p-documento">CPF ou passaporte</label><input id="p-documento" name="documento" required minlength="5" maxlength="30" pattern="[A-Za-z0-9.\\-]{5,30}" value="${u.papel === "ADMIN" ? "" : u.documento || ""}"><small>Letras, números, ponto e hífen</small></div>
                 <div class="campo"><label for="p-email">E-mail do passageiro</label><input id="p-email" name="email" type="email" required maxlength="120" value="${u.papel === "ADMIN" ? "" : u.email}"></div>
               </div>
               <button class="botao coral" type="submit" id="continuar" disabled>${icone("i-cartao")} Continuar para o pagamento</button>
@@ -623,10 +635,13 @@ function desenharCabine() {
 /* ---------- Pagamento ---------- */
 
 const CARTOES_TESTE = [
-  ["4242 4242 4242 4242", "aprovado"],
+  ["4242 4242 4242 4242", "Visa aprovado"],
+  ["5555 5555 5555 4444", "Mastercard aprovado"],
+  ["3782 822463 10005", "American Express aprovado"],
   ["4000 0000 0000 0002", "recusado pelo banco"],
   ["4000 0000 0000 9995", "saldo insuficiente"],
 ];
+const NUMEROS_TESTE = new Set([...CARTOES_TESTE.map(([n]) => n.replace(/\D/g, "")), "4000000000000069"]);
 
 function bandeiraCartao(numero) {
   if (/^(4011|4312|4389|5041|5066|5067|6277|6362|6363|6504|6505|6516)/.test(numero)) return "Elo";
@@ -643,11 +658,13 @@ function formatarNumeroCartao(valor) {
 }
 
 async function telaPagamento(reservaId) {
+  const viva = guardaTela();
   if (!exigirLogin()) return;
   montar(html`<div class="container carregando">Carregando pagamento…</div>`);
   let reserva;
   try {
     reserva = await api("GET", `/reservas/${reservaId}`);
+    if (!viva()) return;
   } catch (erro) {
     montar(html`<div class="container pagina"><div class="vazio">${erro.message}</div></div>`);
     return;
@@ -657,6 +674,7 @@ async function telaPagamento(reservaId) {
     return;
   }
   const voo = await carregarVoo(reserva.voo_id);
+  if (!viva()) return;
   if (reserva.status === "CANCELADA") {
     montar(html`<div class="container pagina"><h1>Reserva ${reserva.localizador} cancelada</h1>
       <div class="mensagem erro">${reserva.motivo_cancelamento || "Esta reserva foi cancelada."}</div>
@@ -768,15 +786,18 @@ function bilhete(reserva, voo) {
 }
 
 async function telaBilhete(reservaId) {
+  const viva = guardaTela();
   if (!exigirLogin()) return;
   let reserva;
   try {
     reserva = await api("GET", `/reservas/${reservaId}`);
+    if (!viva()) return;
   } catch (erro) {
     montar(html`<div class="container pagina"><div class="vazio">${erro.message}</div></div>`);
     return;
   }
   const voo = await carregarVoo(reserva.voo_id);
+  if (!viva()) return;
   montar(html`
     <div class="container pagina">
       <span class="sobretitulo">${reserva.status === "CONFIRMADA" ? "Bilhete emitido" : "Sua reserva"}</span>
@@ -792,6 +813,7 @@ async function telaBilhete(reservaId) {
 }
 
 async function telaMinhasReservas() {
+  const viva = guardaTela();
   if (!exigirLogin()) return;
   if (estado.usuario.papel === "ADMIN") {
     location.hash = "#/admin/reservas";
@@ -801,11 +823,13 @@ async function telaMinhasReservas() {
   let reservas;
   try {
     reservas = await api("GET", "/reservas");
+    if (!viva()) return;
   } catch (erro) {
     montar(html`<div class="container pagina"><div class="vazio">${erro.message}</div></div>`);
     return;
   }
   const voos = new Map(await Promise.all([...new Set(reservas.map((r) => r.voo_id))].map(async (id) => [id, await carregarVoo(id)])));
+  if (!viva()) return;
   montar(html`
     <div class="container pagina">
       <span class="sobretitulo">Área do cliente</span>
@@ -852,9 +876,10 @@ function itemReserva(r, voo) {
 
 /* ---------- Painel administrativo ---------- */
 
-const ABAS_ADMIN = [["visao", "Visão geral"], ["voos", "Voos e preços"], ["reservas", "Reservas"], ["pagamentos", "Pagamentos"]];
+const ABAS_ADMIN = [["visao", "Visão geral"], ["voos", "Voos e preços"], ["reservas", "Reservas"], ["pagamentos", "Pagamentos"], ["clientes", "Clientes"]];
 
 async function telaAdmin(aba = "visao") {
+  const viva = guardaTela();
   if (!exigirLogin(true)) return;
   montar(html`
     <div class="container pagina">
@@ -864,10 +889,13 @@ async function telaAdmin(aba = "visao") {
       <div id="conteudo-admin" class="carregando">Carregando…</div>
     </div>`);
   try {
-    const telas = { visao: adminVisao, voos: adminVoos, reservas: adminReservas, pagamentos: adminPagamentos };
-    $("#conteudo-admin").innerHTML = (await (telas[aba] || adminVisao)()).valor;
+    const telas = { visao: adminVisao, voos: adminVoos, reservas: adminReservas, pagamentos: adminPagamentos, clientes: adminClientes };
+    const conteudo = await (telas[aba] || adminVisao)();
+    if (!viva()) return;
+    $("#conteudo-admin").innerHTML = conteudo.valor;
     $("#conteudo-admin").classList.remove("carregando");
   } catch (erro) {
+    if (!viva()) return;
     $("#conteudo-admin").innerHTML = html`<div class="vazio">${erro.message}</div>`.valor;
   }
 }
@@ -881,16 +909,24 @@ async function dadosAdmin() {
 }
 
 async function adminVisao() {
-  const { voos, reservas, pagamentos, porId } = await dadosAdmin();
+  const [{ voos, reservas, pagamentos, porId }, usuarios] = await Promise.all([dadosAdmin(), api("GET", "/usuarios")]);
   const receita = pagamentos.filter((p) => p.status === "PAGO").reduce((t, p) => t + p.valor, 0);
+  const estornos = pagamentos.filter((p) => p.status === "ESTORNADO").reduce((t, p) => t + p.valor, 0);
   const recusas = pagamentos.flatMap((p) => p.tentativas).filter((t) => !t.aprovada).length;
+  const ativos = voos.filter(vendasAbertas);
+  const ocupados = ativos.reduce((t, v) => t + v.assentos_total - v.assentos_livres, 0);
+  const lugares = ativos.reduce((t, v) => t + v.assentos_total, 0);
   const notificacoes = estado.notificacoes.itens.slice(0, 6);
   return html`
     <div class="metricas">
-      <div class="metrica"><span>Voos à venda</span><strong>${voos.filter(vendasAbertas).length}</strong></div>
+      <div class="metrica"><span>Voos à venda</span><strong>${ativos.length}</strong></div>
+      <div class="metrica"><span>Ocupação dos voos à venda</span><strong>${lugares ? Math.round((ocupados / lugares) * 100) : 0}%</strong></div>
       <div class="metrica"><span>Reservas confirmadas</span><strong>${reservas.filter((r) => r.status === "CONFIRMADA").length}</strong></div>
+      <div class="metrica"><span>Clientes cadastrados</span><strong>${usuarios.filter((u) => u.papel === "CLIENTE").length}</strong></div>
       <div class="metrica"><span>Receita confirmada</span><strong>${moeda.format(receita)}</strong></div>
+      <div class="metrica"><span>Estornos</span><strong>${moeda.format(estornos)}</strong></div>
       <div class="metrica"><span>Pagamentos recusados</span><strong>${recusas}</strong></div>
+      <div class="metrica"><span>Reservas aguardando pagamento</span><strong>${reservas.filter((r) => r.status === "PENDENTE").length}</strong></div>
     </div>
     <div class="grade-admin">
       <div class="painel"><h2 class="passo">Últimas notificações</h2>
@@ -939,13 +975,62 @@ async function adminVoos() {
     </div>
     <h2 class="passo" style="margin-top:28px">Voos cadastrados</h2>
     <div class="tabela-envolta"><table>
-      <thead><tr><th>Voo</th><th>Trecho</th><th>Partida</th><th>Ocupação</th><th>Situação</th><th>Preço</th></tr></thead>
+      <thead><tr><th>Voo</th><th>Trecho</th><th>Partida</th><th>Ocupação</th><th>Situação</th><th>Preço</th><th>Ações</th></tr></thead>
       <tbody>${voos.length ? voos.map((v) => html`<tr>
         <td><strong>${v.codigo}</strong></td><td>${v.origem} → ${v.destino}</td><td>${dataHora(v.partida)}</td>
         <td>${v.assentos_total - v.assentos_livres}/${v.assentos_total}</td>
-        <td>${vendasAbertas(v) ? html`<span class="status CONFIRMADA">À VENDA</span>` : html`<span class="status CANCELADA">ENCERRADO</span>`}</td>
-        <td><form class="campo-preco" data-form="preco" data-voo="${v.id}"><input name="preco" type="number" min="0.01" max="100000" step="0.01" value="${v.preco}" aria-label="Preço do voo ${v.codigo}"><button class="botao claro pequeno" type="submit">Salvar</button></form></td>
-      </tr>`) : html`<tr><td colspan="6">Nenhum voo cadastrado.</td></tr>`}</tbody>
+        <td>${v.status === "CANCELADO" ? html`<span class="status CANCELADA">CANCELADO</span>`
+          : vendasAbertas(v) ? html`<span class="status CONFIRMADA">À VENDA</span>` : html`<span class="status PENDENTE">ENCERRADO</span>`}</td>
+        <td>${v.status === "CANCELADO" ? moeda.format(v.preco) : html`<form class="campo-preco" data-form="preco" data-voo="${v.id}"><input name="preco" type="number" min="0.01" max="100000" step="0.01" value="${v.preco}" aria-label="Preço do voo ${v.codigo}"><button class="botao claro pequeno" type="submit">Salvar</button></form>`}</td>
+        <td class="campo-preco">
+          <button class="botao claro pequeno" type="button" data-acao="reservas-do-voo" data-voo="${v.id}">Reservas</button>
+          ${v.status !== "CANCELADO" && new Date(v.partida) > Date.now() ? html`<button class="botao perigo pequeno" type="button" data-acao="pedir-cancelar-voo" data-voo="${v.id}">Cancelar voo</button>` : ""}
+        </td>
+      </tr>
+      <tr class="linha-detalhe" id="detalhe-voo-${v.id}" hidden><td colspan="7"></td></tr>`) : html`<tr><td colspan="7">Nenhum voo cadastrado.</td></tr>`}</tbody>
+    </table></div>`;
+}
+
+async function reservasDoVoo(vooId) {
+  const [reservas, usuarios] = await Promise.all([api("GET", "/reservas"), api("GET", "/usuarios")]);
+  const nomes = new Map(usuarios.map((u) => [u.id, `${u.nome} (${u.email})`]));
+  const doVoo = reservas.filter((r) => r.voo_id === vooId).sort((a, b) => a.assento.localeCompare(b.assento, "pt-BR", { numeric: true }));
+  if (!doVoo.length) return html`<p>Nenhuma reserva neste voo.</p>`;
+  return html`<table>
+    <thead><tr><th>Assento</th><th>Localizador</th><th>Comprador</th><th>Status</th><th>Valor</th></tr></thead>
+    <tbody>${doVoo.map((r) => html`<tr><td><strong>${r.assento}</strong></td><td>${r.localizador}</td>
+      <td>${nomes.get(r.conta_id) || "Conta encerrada"}</td><td><span class="status ${r.status}">${r.status}</span></td>
+      <td>${r.valor != null ? moeda.format(r.valor) : "—"}</td></tr>`)}</tbody>
+  </table>`;
+}
+
+const formCancelarVoo = (vooId) => html`
+  <form class="formulario" data-form="cancelar-voo" data-voo="${vooId}" novalidate>
+    <div class="mensagem alerta">Todas as reservas deste voo serão canceladas, os assentos liberados, os pagamentos estornados integralmente e os clientes avisados. Essa ação não pode ser desfeita.</div>
+    <div class="campo"><label for="motivo-${vooId}">Motivo informado aos clientes</label>
+      <input id="motivo-${vooId}" name="motivo" required minlength="5" maxlength="200" value="Voo cancelado pela companhia"></div>
+    <div class="bilhete-acoes">
+      <button class="botao perigo pequeno" type="submit">Confirmar cancelamento do voo</button>
+      <button class="botao claro pequeno" type="button" data-acao="fechar-detalhe" data-voo="${vooId}">Voltar</button>
+    </div>
+  </form>`;
+
+async function adminClientes() {
+  const usuarios = await api("GET", "/usuarios");
+  return html`<p class="subtitulo">Contas desativadas não conseguem entrar e têm as sessões encerradas na hora. Se um cliente esqueceu a senha, gere uma senha temporária e informe a ele pessoalmente: no primeiro acesso, ele será obrigado a criar uma nova.</p>
+    <div id="senha-gerada"></div>
+    <div class="tabela-envolta"><table>
+      <thead><tr><th>Cliente</th><th>Cidade</th><th>Cadastro</th><th>Último acesso</th><th>Situação</th><th></th></tr></thead>
+      <tbody>${usuarios.map((u) => html`<tr>
+        <td><strong>${u.nome}</strong>${u.papel === "ADMIN" ? html`<span class="selo-admin">ADMIN</span>` : ""}<br><small>${u.email}</small></td>
+        <td>${u.cidade ? `${u.cidade}${u.estado ? `/${u.estado}` : ""}` : "—"}</td>
+        <td>${u.criado_em ? new Date(u.criado_em).toLocaleDateString("pt-BR") : "—"}</td><td>${dataHora(u.ultimo_acesso)}</td>
+        <td class="quebra">${u.ativo ? html`<span class="status CONFIRMADA">ATIVA</span>` : html`<span class="status CANCELADA">DESATIVADA</span>`}
+          ${u.trocar_senha ? html`<span class="status PENDENTE">SENHA TEMPORÁRIA</span>` : ""}</td>
+        <td class="campo-preco">${u.id === estado.usuario.id ? "Você" : html`
+          ${u.papel === "CLIENTE" && u.ativo ? html`<button class="botao claro pequeno" type="button" data-acao="senha-temporaria" data-id="${u.id}" data-nome="${u.nome}">Senha temporária</button>` : ""}
+          <button class="botao ${u.ativo ? "perigo" : "claro"} pequeno" type="button" data-acao="usuario-ativo" data-id="${u.id}" data-ativo="${u.ativo ? "" : "1"}">${u.ativo ? "Desativar" : "Reativar"}</button>`}</td>
+      </tr>`)}</tbody>
     </table></div>`;
 }
 
@@ -985,6 +1070,122 @@ async function adminPagamentos() {
     }) : html`<tr><td colspan="7">Nenhum pagamento.</td></tr>`}</tbody>
   </table></div>`;
 }
+
+/* ---------- Minha conta ---------- */
+
+async function telaConta() {
+  const viva = guardaTela();
+  if (!exigirLogin()) return;
+  const u = await api("GET", "/auth/eu");
+  if (!viva()) return;
+  estado.usuario = u;
+  desenharTopo();
+  const campo = (id, nome, rotulo, extra = "") => html`<div class="campo"><label for="${id}">${rotulo}</label><input id="${id}" name="${nome}" value="${u[nome] || ""}" ${seguro(extra)}></div>`;
+  montar(html`
+    <div class="container pagina">
+      <span class="sobretitulo">Minha conta</span>
+      <h1>Olá, ${u.nome.split(" ")[0]}</h1>
+      <p class="subtitulo">Cliente desde ${dataHora(u.criado_em)}. Mantenha seus dados atualizados para agilizar as reservas.</p>
+      ${u.trocar_senha ? html`<div class="mensagem alerta" id="aviso-troca" style="margin-bottom:20px"><strong>Você entrou com uma senha temporária.</strong> Crie uma senha nova em "Segurança" para continuar usando o ELVoo.</div>` : ""}
+      <div class="grade-conta">
+        <div class="painel">
+          <h2 class="passo"><i>1</i> Foto de perfil</h2>
+          <div class="foto-perfil">
+            ${u.tem_foto ? html`<img class="avatar-grande" src="/auth/eu/foto?v=${estado.versaoFoto}" alt="Sua foto de perfil">`
+              : html`<div class="avatar-grande">${icone("i-usuario", 48)}</div>`}
+            <div>
+              <div class="acoes">
+                <label class="botao claro pequeno" for="foto-arquivo">Escolher foto</label>
+                ${u.tem_foto ? html`<button class="botao perigo pequeno" type="button" data-acao="remover-foto">Remover</button>` : ""}
+              </div>
+              <input id="foto-arquivo" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+              <p class="nota">JPG, PNG ou WebP. A imagem é recortada e reduzida antes do envio.</p>
+            </div>
+          </div>
+          <h2 class="passo" style="margin-top:26px"><i>2</i> Dados pessoais</h2>
+          <form class="formulario" data-form="perfil" novalidate>
+            <div class="mensagem erro" data-erro hidden></div>
+            ${campo("f-nome", "nome", "Nome completo", 'required minlength="2" maxlength="120" autocomplete="name"')}
+            <div class="campo"><label for="f-email">E-mail</label><input id="f-email" value="${u.email}" disabled><small>Para trocar o e-mail, fale com o atendimento.</small></div>
+            <div class="duas">
+              ${campo("f-telefone", "telefone", "Telefone", 'type="tel" maxlength="20" placeholder="+55 (85) 90000-0000" autocomplete="tel"')}
+              ${campo("f-nascimento", "data_nascimento", "Data de nascimento", 'type="date" autocomplete="bday"')}
+            </div>
+            ${campo("f-documento", "documento", "CPF ou passaporte (fictício no ambiente de testes)", 'maxlength="30" pattern="[A-Za-z0-9.\\-]{5,30}"')}
+            <div class="tres">
+              ${campo("f-cidade", "cidade", "Cidade", 'maxlength="80" autocomplete="address-level2"')}
+              ${campo("f-estado", "estado", "Estado", 'maxlength="40" autocomplete="address-level1"')}
+              ${campo("f-pais", "pais", "País", 'maxlength="60" autocomplete="country-name"')}
+            </div>
+            <button class="botao coral" type="submit">Salvar dados</button>
+          </form>
+        </div>
+        <div>
+          <div class="painel">
+            <h2 class="passo"><i>3</i> Segurança</h2>
+            <form class="formulario" data-form="trocar-senha" novalidate>
+              <div class="mensagem erro" data-erro hidden></div>
+              ${campoSenha("s-atual", "senha_atual", "Senha atual", "current-password")}
+              ${campoSenha("s-nova", "nova_senha", "Nova senha", "new-password")}
+              ${campoSenha("s-nova2", "nova_senha2", "Confirme a nova senha", "new-password")}
+              <button class="botao" type="submit">Trocar senha</button>
+              <p class="nota">Ao trocar a senha, as outras sessões abertas são encerradas.</p>
+            </form>
+          </div>
+          ${u.papel === "ADMIN" ? "" : html`
+          <div class="painel zona-perigo" style="margin-top:20px">
+            <h2 class="passo"><i>!</i> Encerrar conta</h2>
+            <p class="nota" style="margin-top:0">Seus dados pessoais e a foto são apagados e você não poderá mais entrar com este e-mail. Reservas já emitidas continuam válidas.</p>
+            <button class="botao perigo" type="button" data-acao="pedir-encerrar">Quero encerrar minha conta</button>
+            <form class="formulario" data-form="encerrar-conta" id="form-encerrar" hidden novalidate style="margin-top:14px">
+              <div class="mensagem erro" data-erro hidden></div>
+              ${campoSenha("x-senha", "senha", "Confirme com sua senha", "current-password")}
+              <div class="bilhete-acoes">
+                <button class="botao perigo" type="submit">Encerrar definitivamente</button>
+                <button class="botao claro" type="button" data-acao="desistir-encerrar">Manter conta</button>
+              </div>
+            </form>
+          </div>`}
+        </div>
+      </div>
+    </div>`);
+}
+
+function reduzirFoto(arquivo) {
+  return new Promise((resolver, rejeitar) => {
+    const falhou = () => rejeitar(new Error("Não foi possível ler essa imagem."));
+    const leitor = new FileReader();
+    leitor.onerror = falhou;
+    leitor.onload = () => {
+      const imagem = new Image();
+      imagem.onerror = falhou;
+      imagem.onload = () => {
+        const lado = Math.min(imagem.width, imagem.height);
+        const tela = document.createElement("canvas");
+        tela.width = tela.height = 256;
+        tela.getContext("2d").drawImage(imagem, (imagem.width - lado) / 2, (imagem.height - lado) / 2, lado, lado, 0, 0, 256, 256);
+        resolver(tela.toDataURL("image/jpeg", 0.85));
+      };
+      imagem.src = leitor.result;
+    };
+    leitor.readAsDataURL(arquivo);
+  });
+}
+
+document.addEventListener("change", async (evento) => {
+  if (evento.target.id !== "foto-arquivo" || !evento.target.files.length) return;
+  const arquivo = evento.target.files[0];
+  if (!/^image\/(jpeg|png|webp)$/.test(arquivo.type)) return avisar("Escolha uma imagem JPG, PNG ou WebP.", "erro");
+  if (arquivo.size > 10 * 1024 * 1024) return avisar("A imagem original deve ter até 10 MB.", "erro");
+  try {
+    await api("PUT", "/auth/eu/foto", { imagem: await reduzirFoto(arquivo) });
+    estado.versaoFoto = Date.now();
+    avisar("Foto de perfil atualizada.", "ok");
+    telaConta();
+  } catch (erro) {
+    avisar(erro.message, "erro");
+  }
+});
 
 /* ---------- Políticas ---------- */
 
@@ -1028,12 +1229,12 @@ function telaPoliticas(ancora) {
             <li>Coletamos apenas os dados necessários para emitir o bilhete: nome, documento e e-mail do passageiro e os dados da sua conta.</li>
             <li>Sua senha é guardada com hash criptográfico (scrypt) e nunca é exibida a ninguém, nem à equipe.</li>
             <li>Do cartão, guardamos somente a bandeira e os 4 últimos dígitos; número completo e CVV não são armazenados.</li>
-            <li>Você pode solicitar acesso, correção ou exclusão dos seus dados pelos canais de atendimento.</li>
+            <li>Em "Minha conta" você corrige seus dados a qualquer momento e pode encerrar a conta: os dados pessoais e a foto são apagados.</li>
           </ul></section>
           <section id="termos"><h2>Termos de uso</h2><ul>
             <li>A conta é pessoal; mantenha sua senha em segredo. Após 5 tentativas erradas, o acesso é bloqueado por 15 minutos.</li>
-            <li>Ao comprar, você declara que os dados dos passageiros são verdadeiros.</li>
-            <li>Este é um projeto acadêmico: nenhum pagamento real é processado.</li>
+            <li>Ao comprar, você declara que os dados dos passageiros estão corretos.</li>
+            <li><strong>Ambiente acadêmico:</strong> use apenas dados fictícios. Só os cartões de teste são aceitos; cartões reais são recusados e nenhum valor é cobrado.</li>
           </ul></section>
         </article>
       </div>
@@ -1047,6 +1248,7 @@ const ROTAS = [
   [/^\/?$/, (p) => telaInicio(p)],
   [/^\/entrar$/, (p) => telaAcesso("entrar", p)],
   [/^\/cadastro$/, (p) => telaAcesso("cadastro", p)],
+  [/^\/conta$/, () => telaConta()],
   [/^\/voo\/(\d+)$/, (p, id) => telaVoo(+id)],
   [/^\/pagamento\/(\d+)$/, (p, id) => telaPagamento(+id)],
   [/^\/bilhete\/(\d+)$/, (p, id) => telaBilhete(+id)],
@@ -1058,10 +1260,15 @@ const ROTAS = [
 async function rotear() {
   limpezas.forEach((f) => f());
   limpezas = [];
+  geracao++;
   const bruto = location.hash.replace(/^#/, "") || "/";
   const [caminhoComBusca, ancora] = bruto.split("#");
   const [caminho, busca = ""] = caminhoComBusca.split("?");
   const params = new URLSearchParams(busca);
+  if (estado.usuario?.trocar_senha && caminho !== "/conta" && caminho !== "/politicas") {
+    location.replace("#/conta");
+    return;
+  }
   desenharTopo();
   for (const [padrao, tela] of ROTAS) {
     const m = padrao.exec(caminho);
@@ -1165,6 +1372,86 @@ const ACOES = {
       }
     });
   },
+  async "reservas-do-voo"(botao) {
+    const linha = $(`#detalhe-voo-${botao.dataset.voo}`);
+    if (!linha.hidden && linha.dataset.tipo === "reservas") return ACOES["fechar-detalhe"](botao);
+    linha.dataset.tipo = "reservas";
+    linha.hidden = false;
+    linha.firstElementChild.innerHTML = html`<p>Carregando reservas…</p>`.valor;
+    try {
+      linha.firstElementChild.innerHTML = (await reservasDoVoo(+botao.dataset.voo)).valor;
+    } catch (erro) {
+      linha.firstElementChild.textContent = erro.message;
+    }
+  },
+  "pedir-cancelar-voo"(botao) {
+    const linha = $(`#detalhe-voo-${botao.dataset.voo}`);
+    linha.dataset.tipo = "cancelar";
+    linha.hidden = false;
+    linha.firstElementChild.innerHTML = formCancelarVoo(botao.dataset.voo).valor;
+  },
+  "fechar-detalhe"(botao) { $(`#detalhe-voo-${botao.dataset.voo}`).hidden = true; },
+  async "senha-temporaria"(botao) {
+    if (botao.dataset.confirmar !== "1") {
+      botao.dataset.confirmar = "1";
+      botao.textContent = "Confirmar?";
+      setTimeout(() => { if (botao.isConnected) { botao.dataset.confirmar = ""; botao.textContent = "Senha temporária"; } }, 4000);
+      return;
+    }
+    await ocupado(botao, async () => {
+      try {
+        const { senha_temporaria: senha } = await api("POST", `/usuarios/${botao.dataset.id}/senha-temporaria`);
+        const nome = botao.dataset.nome;
+        await telaAdmin("clientes");
+        const caixa = $("#senha-gerada");
+        if (!caixa) return;
+        caixa.innerHTML = html`
+          <div class="mensagem ok" style="margin-bottom:16px">
+            Senha temporária de <strong>${nome}</strong>: <code id="senha-temporaria-valor">${senha}</code>
+            <button class="botao claro pequeno" type="button" data-acao="copiar-senha">Copiar</button>
+            <br><small>Ela aparece só agora. Informe ao cliente pessoalmente; as sessões dele foram encerradas e, no próximo acesso, ele terá de criar uma senha nova.</small>
+          </div>`.valor;
+      } catch (erro) {
+        avisar(erro.message, "erro");
+      }
+    });
+  },
+  async "copiar-senha"() {
+    try {
+      await navigator.clipboard.writeText($("#senha-temporaria-valor").textContent);
+      avisar("Senha copiada.", "ok");
+    } catch {
+      avisar("Não foi possível copiar. Selecione a senha e copie manualmente.", "erro");
+    }
+  },
+  async "usuario-ativo"(botao) {
+    const reativar = botao.dataset.ativo === "1";
+    await ocupado(botao, async () => {
+      try {
+        const u = await api("POST", `/usuarios/${botao.dataset.id}/${reativar ? "reativar" : "desativar"}`);
+        avisar(`Conta de ${u.nome} ${reativar ? "reativada" : "desativada"}.`, "ok");
+        telaAdmin("clientes");
+      } catch (erro) {
+        avisar(erro.message, "erro");
+      }
+    });
+  },
+  async "remover-foto"(botao) {
+    await ocupado(botao, async () => {
+      await api("DELETE", "/auth/eu/foto").catch((erro) => avisar(erro.message, "erro"));
+      avisar("Foto removida.");
+      telaConta();
+    });
+  },
+  "pedir-encerrar"(botao) {
+    botao.hidden = true;
+    $("#form-encerrar").hidden = false;
+    $("#x-senha").focus();
+  },
+  "desistir-encerrar"() {
+    $("#form-encerrar").hidden = true;
+    $("[data-acao=pedir-encerrar]").hidden = false;
+  },
   async "admin-cancelar"(botao) {
     if (botao.dataset.confirmar !== "1") {
       botao.dataset.confirmar = "1";
@@ -1228,6 +1515,68 @@ const FORMULARIOS = {
     desenharVoos();
     rolarPara("voos");
   },
+  async perfil(form) {
+    if (!form.reportValidity()) return;
+    const d = Object.fromEntries(new FormData(form));
+    d.data_nascimento = d.data_nascimento || null;
+    await ocupado($("button[type=submit]", form), async () => {
+      try {
+        estado.usuario = await api("PATCH", "/auth/eu", d);
+        desenharTopo();
+        avisar("Dados atualizados.", "ok");
+      } catch (erro) {
+        mostrarErro(form, erro.message);
+      }
+    });
+  },
+  async "trocar-senha"(form) {
+    if (!form.reportValidity()) return;
+    const d = Object.fromEntries(new FormData(form));
+    if (!/[A-Za-z]/.test(d.nova_senha) || !/\d/.test(d.nova_senha)) return mostrarErro(form, "A senha precisa ter letras e números.");
+    if (d.nova_senha !== d.nova_senha2) return mostrarErro(form, "As senhas não conferem.");
+    await ocupado($("button[type=submit]", form), async () => {
+      try {
+        await api("POST", "/auth/senha", { senha_atual: d.senha_atual, nova_senha: d.nova_senha });
+        const obrigatoria = estado.usuario?.trocar_senha;
+        form.reset();
+        estado.usuario = await api("GET", "/auth/eu");
+        desenharTopo();
+        avisar("Senha alterada. As outras sessões foram encerradas.", "ok");
+        if (obrigatoria) location.hash = "#/";
+      } catch (erro) {
+        mostrarErro(form, erro.message);
+      }
+    });
+  },
+  async "encerrar-conta"(form) {
+    if (!form.reportValidity()) return;
+    await ocupado($("button[type=submit]", form), async () => {
+      try {
+        await api("POST", "/auth/encerrar-conta", { senha: form.senha.value });
+        estado.usuario = null;
+        estado.notificacoes = { itens: [], nao_lidas: 0 };
+        avisar("Sua conta foi encerrada. Sentiremos sua falta!");
+        location.hash = "#/";
+        rotear();
+      } catch (erro) {
+        mostrarErro(form, erro.message);
+      }
+    });
+  },
+  async "cancelar-voo"(form) {
+    if (!form.reportValidity()) return;
+    await ocupado($("button[type=submit]", form), async () => {
+      try {
+        const voo = await api("POST", `/voos/${form.dataset.voo}/cancelar`, { motivo: form.motivo.value.trim() });
+        estado.voos.clear();
+        avisar(`Voo ${voo.codigo} cancelado. Clientes avisados e pagamentos estornados.`, "ok");
+        await atualizarNotificacoes();
+        telaAdmin("voos");
+      } catch (erro) {
+        mostrarErro(form, erro.message);
+      }
+    });
+  },
   async entrar(form) {
     if (!form.reportValidity()) return;
     const dados = Object.fromEntries(new FormData(form));
@@ -1286,6 +1635,9 @@ const FORMULARIOS = {
   async pagar(form) {
     if (!form.reportValidity()) return;
     const dados = Object.fromEntries(new FormData(form));
+    if (!NUMEROS_TESTE.has(dados.numero.replace(/\D/g, ""))) {
+      return mostrarErro(form, "Ambiente acadêmico: use um dos cartões de teste abaixo. Cartões reais não são aceitos nem enviados ao servidor.");
+    }
     await ocupado($("button[type=submit]", form), async () => {
       try {
         await api("POST", `/pagamentos/${form.dataset.reserva}`, {

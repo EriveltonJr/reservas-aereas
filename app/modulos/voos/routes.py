@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from app.contratos import UsuarioAutenticado
-from app.modulos.voos.service import VooJaExiste, VooService
+from app.modulos.voos.service import CancelamentoDeVooNaoPermitido, VooJaExiste, VooNaoEncontrado, VooService
 from app.seguranca import exigir_admin, usuario_opcional
 
 NumeroAssento = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,3}[A-Z]$")]
@@ -48,6 +48,10 @@ class PrecoIn(BaseModel):
     preco: Preco
 
 
+class CancelarVooIn(BaseModel):
+    motivo: str = Field(default="Voo cancelado pela companhia", min_length=5, max_length=200)
+
+
 def criar_router(servico: VooService) -> APIRouter:
     router = APIRouter(prefix="/voos", tags=["voos"])
 
@@ -80,5 +84,16 @@ def criar_router(servico: VooService) -> APIRouter:
         if voo is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Voo não encontrado")
         return voo
+
+    @router.post("/{voo_id}/cancelar")
+    def cancelar_voo(
+        voo_id: int, dados: CancelarVooIn | None = None, _admin: UsuarioAutenticado = Depends(exigir_admin)
+    ) -> dict:
+        try:
+            return servico.cancelar(voo_id, (dados or CancelarVooIn()).motivo.strip())
+        except VooNaoEncontrado:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Voo não encontrado")
+        except CancelamentoDeVooNaoPermitido as erro:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(erro))
 
     return router

@@ -5,12 +5,20 @@ from sqlalchemy.exc import IntegrityError
 
 from app.banco import agora, iso_utc, sessao
 from app.barramento import Barramento
-from app.eventos import AssentoBloqueado, AssentoIndisponivel, LiberarAssento, ReservaCriada
-from app.modulos.voos.models import BLOQUEADO, LIVRE, Assento, Voo
+from app.eventos import AssentoBloqueado, AssentoIndisponivel, LiberarAssento, ReservaCriada, VooCancelado
+from app.modulos.voos.models import ATIVO, BLOQUEADO, CANCELADO, LIVRE, Assento, Voo
 from app.politicas import ANTECEDENCIA_MINIMA_COMPRA_HORAS
 
 
 class VooJaExiste(Exception):
+    pass
+
+
+class VooNaoEncontrado(Exception):
+    pass
+
+
+class CancelamentoDeVooNaoPermitido(Exception):
     pass
 
 
@@ -27,6 +35,8 @@ def _voo_dict(voo: Voo) -> dict:
         "preco": voo.preco,
         "partida": iso_utc(voo.partida),
         "chegada": iso_utc(voo.chegada),
+        "status": voo.status,
+        "motivo_cancelamento": voo.motivo_cancelamento,
     }
 
 
@@ -55,6 +65,7 @@ class VooService:
             preco=preco,
             partida=_utc(partida),
             chegada=_utc(chegada),
+            status=ATIVO,
         )
         with sessao() as s:
             try:
@@ -77,7 +88,7 @@ class VooService:
             .limit(200)
         )
         if not incluir_encerrados:
-            consulta = consulta.where(Voo.partida > _limite_compra())
+            consulta = consulta.where(Voo.partida > _limite_compra(), Voo.status == ATIVO)
         with sessao() as s:
             return [
                 {**_voo_dict(voo), "assentos_livres": disponiveis, "assentos_total": quantidade}
@@ -92,7 +103,7 @@ class VooService:
             assentos = s.scalars(select(Assento).where(Assento.voo_id == voo_id).order_by(Assento.numero))
             return {
                 **_voo_dict(voo),
-                "vendas_abertas": voo.partida > _limite_compra(),
+                "vendas_abertas": voo.status == ATIVO and voo.partida > _limite_compra(),
                 "assentos": [{"numero": a.numero, "status": a.status} for a in assentos],
             }
 
@@ -105,6 +116,21 @@ class VooService:
             s.commit()
             return _voo_dict(voo)
 
+    def cancelar(self, voo_id: int, motivo: str) -> dict:
+        with sessao() as s:
+            voo = s.get(Voo, voo_id)
+            if voo is None:
+                raise VooNaoEncontrado
+            if voo.status == CANCELADO:
+                raise CancelamentoDeVooNaoPermitido("Este voo já está cancelado")
+            if voo.partida <= agora():
+                raise CancelamentoDeVooNaoPermitido("Voos que já partiram não podem ser cancelados")
+            voo.status = CANCELADO
+            voo.motivo_cancelamento = motivo
+            s.commit()
+        self.bus.publicar(VooCancelado(voo_id, motivo))
+        return self.obter(voo_id)
+
     def bloquear_assento(self, evento: ReservaCriada) -> None:
         motivo = None
         with sessao() as s:
@@ -116,6 +142,8 @@ class VooService:
                 )
             if assento_id is None:
                 motivo = "Voo ou assento inexistente"
+            elif voo.status == CANCELADO:
+                motivo = "Voo cancelado pela companhia"
             elif voo.partida <= _limite_compra():
                 motivo = "Vendas encerradas para este voo"
             else:

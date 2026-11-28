@@ -30,6 +30,8 @@ class CartaoIn(BaseModel):
             raise ValueError("Número de cartão inválido")
         if gateway.bandeira(digitos) is None:
             raise ValueError("Bandeira não aceita")
+        if not gateway.cartao_de_teste(digitos):
+            raise ValueError("Ambiente acadêmico: use um dos cartões de teste. Cartões reais não são aceitos")
         return digitos
 
     @field_validator("validade")

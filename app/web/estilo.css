@@ -369,3 +369,18 @@ td .campo-preco input { width: 110px; border: 1px solid var(--borda); border-rad
   .assento { width: 34px; height: 34px; }
   .marca span { display: none; }
 }
+
+/* Ambiente acadêmico, conta e foto */
+.faixa-demo { background: var(--tinta); color: rgba(255,255,255,.88); font-size: .8rem; text-align: center; padding: 6px 16px; }
+.avatar { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; flex: none; }
+.avatar-grande { width: 112px; height: 112px; border-radius: 50%; object-fit: cover; background: var(--menta); display: grid; place-items: center; color: var(--petroleo); border: 4px solid #fff; box-shadow: var(--sombra); }
+.foto-perfil { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+.foto-perfil .acoes { display: flex; gap: 8px; flex-wrap: wrap; }
+.grade-conta { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+.zona-perigo { border-color: #f3c4c4; }
+.zona-perigo .passo i { background: var(--erro); }
+.linha-detalhe td { background: var(--areia); white-space: normal; }
+@media (max-width: 980px) { .grade-conta { grid-template-columns: 1fr; } }
+td.quebra { white-space: normal; }
+td.quebra .status { margin: 2px 0; }
+td.campo-preco { flex-wrap: wrap; }

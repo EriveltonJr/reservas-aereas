@@ -71,6 +71,7 @@ Os eventos são dataclasses imutáveis definidos em `app/eventos.py`.
 | `LiberarAssento` | `reserva_id` | Saga | Voos |
 | `CancelarReserva` | `reserva_id`, `motivo` | Saga | Reservas |
 | `ReservaCancelada` | `reserva_id`, `passageiro_id`, `motivo`, `conta_id`, `localizador` | Reservas | Pagamentos, Notificações |
+| `VooCancelado` | `voo_id`, `motivo` | Voos | Reservas (publica `CancelamentoSolicitado` para cada reserva ativa) |
 
 `PagamentoRecusado` representa uma tentativa recusada: a reserva continua
 aguardando pagamento até o prazo acabar. Quem desfaz a reserva é a Saga, ao
@@ -92,7 +93,14 @@ entrada é inválida e 402 quando o cartão é recusado.
 | `POST` | `/auth/cadastro` | público | 201 e sessão iniciada; 409 se o e-mail já existe |
 | `POST` | `/auth/entrar` | público | 200 e sessão iniciada; 401 credenciais inválidas; 429 após tentativas seguidas |
 | `POST` | `/auth/sair` | público | 204 |
-| `GET` | `/auth/eu` | cliente | dados da conta |
+| `GET` | `/auth/eu` | cliente | perfil da conta |
+| `PATCH` | `/auth/eu` | cliente | atualiza `nome`, `telefone`, `data_nascimento`, `documento`, `cidade`, `estado`, `pais` |
+| `GET`, `PUT`, `DELETE` | `/auth/eu/foto` | cliente | foto de perfil (`PUT` com `imagem` em data URL JPG, PNG ou WebP, até 300 KB) |
+| `POST` | `/auth/senha` | cliente | troca a senha (`senha_atual`, `nova_senha`) e encerra as outras sessões |
+| `POST` | `/auth/encerrar-conta` | cliente | encerra a conta com `senha` e apaga os dados pessoais |
+| `GET` | `/usuarios` | admin | contas cadastradas |
+| `POST` | `/usuarios/{id}/desativar`, `/usuarios/{id}/reativar` | admin | bloqueia ou libera o acesso da conta |
+| `POST` | `/usuarios/{id}/senha-temporaria` | admin | gera uma senha temporária para um cliente (mostrada só nessa resposta), encerra as sessões dele e exige que ele crie uma nova no próximo acesso |
 
 ### Voos
 
@@ -102,6 +110,7 @@ entrada é inválida e 402 quando o cartão é recusado.
 | `GET` | `/voos/{voo_id}` | público | voo com `assentos` e `vendas_abertas` |
 | `POST` | `/voos` | admin | 201; 409 se o código já existe |
 | `PATCH` | `/voos/{voo_id}` | admin | altera o `preco` (vale para novas reservas) |
+| `POST` | `/voos/{voo_id}/cancelar` | admin | cancela o voo com `motivo`; as reservas são canceladas e estornadas; 409 se já cancelado ou já partiu |
 
 Corpo do `POST /voos`: `codigo`, `origem`, `destino`, `preco`, `partida` e
 `chegada` (data e hora com fuso) e `assentos` (1 a 300, formato `12A`).

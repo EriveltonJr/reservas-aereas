@@ -7,6 +7,8 @@ from app.banco import Base
 
 LIVRE = "LIVRE"
 BLOQUEADO = "BLOQUEADO"
+ATIVO = "ATIVO"
+CANCELADO = "CANCELADO"
 
 
 class Voo(Base):
@@ -19,6 +21,8 @@ class Voo(Base):
     preco: Mapped[float] = mapped_column(Numeric(10, 2, asdecimal=False))
     partida: Mapped[datetime] = mapped_column(DateTime, index=True)
     chegada: Mapped[datetime] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(10), default=ATIVO)
+    motivo_cancelamento: Mapped[str | None] = mapped_column(String(200), default=None)
 
 
 class Assento(Base):

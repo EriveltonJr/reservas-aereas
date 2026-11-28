@@ -89,3 +89,9 @@ class ReservaCancelada(Evento):
     motivo: str
     conta_id: int | None = None
     localizador: str = ""
+
+
+@dataclass(frozen=True)
+class VooCancelado(Evento):
+    voo_id: int
+    motivo: str
