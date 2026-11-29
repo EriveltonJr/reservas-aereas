@@ -153,6 +153,82 @@ fotos), em HTML, CSS e JavaScript, sem bibliotecas.
 - Cada cliente só acessa as próprias reservas, pagamentos e notificações; rotas de administração exigem o papel `ADMIN`.
 - Cabeçalhos de segurança: Content-Security-Policy, X-Frame-Options, X-Content-Type-Options e Referrer-Policy.
 
+## Modo distribuído (Trabalho 3.1)
+
+Os mesmos módulos podem rodar como processos separados, em dois provedores de
+nuvem, conversando por HTTP. Sem as variáveis abaixo, tudo roda como monólito.
+
+| Variável | Finalidade |
+|---|---|
+| `RESERVAS_MODULOS` | Módulos deste processo, separados por vírgula |
+| `RESERVAS_PARES` | Endereço dos outros módulos (`nome=url`, separados por vírgula) |
+| `RESERVAS_CHAVE_INTERNA` | Chave das rotas `/interno`; sem ela, essas rotas respondem 503 |
+| `SERVIR_SITE` | Com `1`, este processo serve o site |
+| `RESERVAS_DATABASE_URL` | Banco SQLite próprio de cada serviço |
+
+- **Provedor A (AWS):** gateway nginx, Contas, Voos e Reservas.
+- **Provedor B:** Passageiros, Pagamentos, Notificações e Saga.
+
+Os exemplos de configuração estão em [`.env.exemplo`](.env.exemplo) e
+[`deploy/`](deploy/). O passo a passo de subida, a checagem, o teste de falha e o
+túnel WireGuard estão em [`deploy/GUIA-PROVEDOR-B.md`](deploy/GUIA-PROVEDOR-B.md).
+
+Para criar o admin no modo distribuído, aponte o comando para o banco do Contas:
+
+```bash
+RESERVAS_DATABASE_URL=sqlite:////var/lib/elvoo/contas.db python -m app.modulos.contas criar-admin admin@exemplo.com --nome "Administrador"
+```
+
+## Modelo de dados e segurança
+
+No modo distribuído, os dados pessoais e de pagamento ficam no Provedor B. O site
+mantém as mesmas funcionalidades do monólito.
+
+| Serviço | Provedor | O que guarda |
+|---|---|---|
+| Contas | A | nome, e-mail, hash da senha, papel e sessões (só o hash do token) |
+| Voos | A | voos, assentos e preços |
+| Reservas | A | localizador, voo, assento, `passageiro_id`, `conta_id`, status e valor |
+| Passageiros | B | dados do passageiro (nome, documento, e-mail) e perfil da conta (telefone, data de nascimento, documento, cidade, estado, país e foto) |
+| Pagamentos | B | cobranças: valor, status, bandeira e os 4 últimos dígitos de cartões de teste |
+| Notificações | B | avisos de cada conta |
+| Saga | B | nenhum dado; só coordena as compensações |
+
+**Passa em trânsito pelo A, sem ser gravado:**
+- os dados do passageiro no `POST /reservas`;
+- o perfil e a foto em `/auth/eu` e `/auth/eu/foto`;
+- o cartão de teste no `POST /pagamentos`.
+
+**Proteções:**
+- As rotas `/interno` exigem `X-Chave-Interna`, comparada em tempo constante, e não
+  aparecem na documentação.
+- O gateway bloqueia `/interno`, `/docs`, `/redoc` e `/openapi.json`.
+- Os logs registram só o tipo do evento, o destino e o status.
+- Cada evento leva um `event_id`, e o receptor descarta repetições.
+- As chamadas têm 3 tentativas com espera exponencial e jitter, limite de conexão
+  de 1 s e um disjuntor de 30 s por destino.
+
+**Limitações conhecidas:**
+- **HTTP puro:** sem o túnel WireGuard, o tráfego entre provedores é HTTP puro.
+- **Chave única:** a mesma chave interna vale para todos os serviços; se vazar,
+  precisa ser trocada em todos.
+- **Deduplicação em memória:** se um serviço reiniciar entre duas entregas do
+  mesmo evento, uma notificação pode se repetir.
+- **Um worker por serviço.**
+- **Sem fila persistente.**
+
+**Referências:**
+- BRASIL. Lei nº 13.709/2018 (LGPD), art. 6º, III (necessidade).
+  <https://planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/L13709compilado.htm>
+- GARCIA-MOLINA, H.; SALEM, K. Sagas. TR-070-87, 1987 (ACM SIGMOD 1987).
+  <https://www.cs.princeton.edu/research/techreps/598>
+- RICHARDSON, C. Pattern: Database per service.
+  <https://microservices.io/patterns/data/database-per-service>
+- AWS. Well-Architected Framework, REL05-BP03 Control and limit retry calls.
+  <https://docs.aws.amazon.com/wellarchitected/latest/framework/rel05-bp03.md>
+- CHANDRAMOULI, R. Security Strategies for Microservices-based Application
+  Systems. NIST SP 800-204, 2019. <https://doi.org/10.6028/NIST.SP.800-204>
+
 ## API
 
 | Método | Rota | Acesso | Descrição |

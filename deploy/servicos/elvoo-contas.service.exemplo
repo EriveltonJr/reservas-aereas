@@ -1,0 +1,25 @@
+[Unit]
+Description=ELVoo - Contas (porta 8001)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=elvoo
+Group=elvoo
+WorkingDirectory=/opt/elvoo/reservas-aereas
+EnvironmentFile=/etc/elvoo/elvoo.env
+Environment=RESERVAS_MODULOS=contas
+Environment=RESERVAS_DATABASE_URL=sqlite:////var/lib/elvoo/contas.db
+Environment=SERVIR_SITE=1
+ExecStart=/opt/elvoo/reservas-aereas/.venv/bin/python -m uvicorn app.main:criar_app --factory --host 0.0.0.0 --port 8001 --workers 1 --no-server-header
+UMask=0077
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/elvoo
+
+[Install]
+WantedBy=multi-user.target

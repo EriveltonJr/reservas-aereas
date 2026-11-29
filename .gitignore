@@ -13,6 +13,7 @@ ENV/
 .env
 .env.*
 !.env.example
+!.env.exemplo
 *.pem
 *.key
 credentials.json

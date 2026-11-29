@@ -1,0 +1,24 @@
+[Unit]
+Description=ELVoo - Reservas (porta 8003)
+After=network-online.target elvoo-voos.service
+Wants=network-online.target
+
+[Service]
+User=elvoo
+Group=elvoo
+WorkingDirectory=/opt/elvoo/reservas-aereas
+EnvironmentFile=/etc/elvoo/elvoo.env
+Environment=RESERVAS_MODULOS=reservas
+Environment=RESERVAS_DATABASE_URL=sqlite:////var/lib/elvoo/reservas.db
+ExecStart=/opt/elvoo/reservas-aereas/.venv/bin/python -m uvicorn app.main:criar_app --factory --host 0.0.0.0 --port 8003 --workers 1 --no-server-header
+UMask=0077
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/elvoo
+
+[Install]
+WantedBy=multi-user.target
