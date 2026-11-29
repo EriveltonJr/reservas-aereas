@@ -127,6 +127,20 @@ async function api(metodo, rota, corpo) {
   return dados;
 }
 
+const STATUS_INDISPONIVEL = new Set([502, 503, 504]);
+const indisponivel = (erro) => erro instanceof ErroApi && STATUS_INDISPONIVEL.has(erro.status);
+
+async function opcional(rota, servico) {
+  try {
+    return { dados: await api("GET", rota) };
+  } catch (erro) {
+    if (indisponivel(erro)) return { aviso: `${servico} indisponível no momento` };
+    throw erro;
+  }
+}
+
+const avisoBloco = (aviso) => html`<p class="vazio">${aviso}</p>`;
+
 /* ---------- Estado ---------- */
 
 const estado = {
@@ -134,6 +148,7 @@ const estado = {
   versaoFoto: Date.now(),
   notificacoes: { itens: [], nao_lidas: 0 },
   ultimaNotificacao: 0,
+  notificacoesIndisponiveis: false,
   voos: new Map(),
 };
 let limpezas = [];
@@ -218,12 +233,15 @@ async function atualizarNotificacoes(silencioso = false) {
     estado.ultimaNotificacao = maisRecente;
     const aberto = $$(".painel-suspenso").find((p) => !p.hidden)?.id;
     estado.notificacoes = dados;
+    estado.notificacoesIndisponiveis = false;
     desenharTopo();
     if (aberto && document.getElementById(aberto)) {
       document.getElementById(aberto).hidden = false;
       $(`[data-alvo="${aberto}"]`)?.setAttribute("aria-expanded", "true");
     }
-  } catch { /* falha temporária: tenta de novo no próximo ciclo */ }
+  } catch (erro) {
+    if (indisponivel(erro)) estado.notificacoesIndisponiveis = true;
+  }
 }
 
 setInterval(() => atualizarNotificacoes(true), 20000);
@@ -900,46 +918,53 @@ async function telaAdmin(aba = "visao") {
   }
 }
 
-async function dadosAdmin() {
-  const [voos, reservas, pagamentos] = await Promise.all([
-    api("GET", "/voos?incluir_encerrados=true"), api("GET", "/reservas"), api("GET", "/pagamentos"),
-  ]);
-  voos.forEach((v) => estado.voos.set(v.id, Promise.resolve(v)));
-  return { voos, reservas, pagamentos, porId: new Map(voos.map((v) => [v.id, v])) };
+function guardarVoos(voos) {
+  const lista = voos.dados || [];
+  lista.forEach((v) => estado.voos.set(v.id, Promise.resolve(v)));
+  return new Map(lista.map((v) => [v.id, v]));
 }
 
 async function adminVisao() {
-  const [{ voos, reservas, pagamentos, porId }, usuarios] = await Promise.all([dadosAdmin(), api("GET", "/usuarios")]);
-  const receita = pagamentos.filter((p) => p.status === "PAGO").reduce((t, p) => t + p.valor, 0);
-  const estornos = pagamentos.filter((p) => p.status === "ESTORNADO").reduce((t, p) => t + p.valor, 0);
-  const recusas = pagamentos.flatMap((p) => p.tentativas).filter((t) => !t.aprovada).length;
-  const ativos = voos.filter(vendasAbertas);
-  const ocupados = ativos.reduce((t, v) => t + v.assentos_total - v.assentos_livres, 0);
-  const lugares = ativos.reduce((t, v) => t + v.assentos_total, 0);
+  const [voos, reservas, pagamentos, usuarios] = await Promise.all([
+    opcional("/voos?incluir_encerrados=true", "Voos"), opcional("/reservas", "Reservas"),
+    opcional("/pagamentos", "Pagamentos"), opcional("/usuarios", "Clientes"),
+  ]);
+  const porId = guardarVoos(voos);
+  const metrica = (rotulo, fonte, valor) => html`<div class="metrica"><span>${rotulo}</span>${fonte.aviso
+    ? html`<strong>—</strong><span>${fonte.aviso}</span>` : html`<strong>${valor(fonte.dados)}</strong>`}</div>`;
+  const ativos = (lista) => lista.filter(vendasAbertas);
+  const ocupacao = (lista) => {
+    const ocupados = ativos(lista).reduce((t, v) => t + v.assentos_total - v.assentos_livres, 0);
+    const lugares = ativos(lista).reduce((t, v) => t + v.assentos_total, 0);
+    return `${lugares ? Math.round((ocupados / lugares) * 100) : 0}%`;
+  };
+  const soma = (lista, status) => moeda.format(lista.filter((p) => p.status === status).reduce((t, p) => t + p.valor, 0));
   const notificacoes = estado.notificacoes.itens.slice(0, 6);
   return html`
     <div class="metricas">
-      <div class="metrica"><span>Voos à venda</span><strong>${ativos.length}</strong></div>
-      <div class="metrica"><span>Ocupação dos voos à venda</span><strong>${lugares ? Math.round((ocupados / lugares) * 100) : 0}%</strong></div>
-      <div class="metrica"><span>Reservas confirmadas</span><strong>${reservas.filter((r) => r.status === "CONFIRMADA").length}</strong></div>
-      <div class="metrica"><span>Clientes cadastrados</span><strong>${usuarios.filter((u) => u.papel === "CLIENTE").length}</strong></div>
-      <div class="metrica"><span>Receita confirmada</span><strong>${moeda.format(receita)}</strong></div>
-      <div class="metrica"><span>Estornos</span><strong>${moeda.format(estornos)}</strong></div>
-      <div class="metrica"><span>Pagamentos recusados</span><strong>${recusas}</strong></div>
-      <div class="metrica"><span>Reservas aguardando pagamento</span><strong>${reservas.filter((r) => r.status === "PENDENTE").length}</strong></div>
+      ${metrica("Voos à venda", voos, (lista) => ativos(lista).length)}
+      ${metrica("Ocupação dos voos à venda", voos, ocupacao)}
+      ${metrica("Reservas confirmadas", reservas, (lista) => lista.filter((r) => r.status === "CONFIRMADA").length)}
+      ${metrica("Clientes cadastrados", usuarios, (lista) => lista.filter((u) => u.papel === "CLIENTE").length)}
+      ${metrica("Receita confirmada", pagamentos, (lista) => soma(lista, "PAGO"))}
+      ${metrica("Estornos", pagamentos, (lista) => soma(lista, "ESTORNADO"))}
+      ${metrica("Pagamentos recusados", pagamentos, (lista) => lista.flatMap((p) => p.tentativas).filter((t) => !t.aprovada).length)}
+      ${metrica("Reservas aguardando pagamento", reservas, (lista) => lista.filter((r) => r.status === "PENDENTE").length)}
     </div>
     <div class="grade-admin">
       <div class="painel"><h2 class="passo">Últimas notificações</h2>
-        <div class="lista-notificacoes">${notificacoes.length
+        <div class="lista-notificacoes">${estado.notificacoesIndisponiveis ? avisoBloco("Notificações indisponível no momento") : notificacoes.length
           ? notificacoes.map((n) => html`<div class="notificacao ${n.lida ? "" : "nova"}"><strong>${n.titulo}</strong><p>${n.mensagem}</p><time>${dataHora(n.criada_em)}</time></div>`)
           : html`<p class="vazio">Sem notificações.</p>`}</div>
       </div>
-      <div class="painel"><h2 class="passo">Reservas recentes</h2>${tabelaReservas(reservas.slice(0, 6), porId, false)}</div>
+      <div class="painel"><h2 class="passo">Reservas recentes</h2>${reservas.aviso ? avisoBloco(reservas.aviso) : tabelaReservas(reservas.dados.slice(0, 6), porId, false)}</div>
     </div>`;
 }
 
 async function adminVoos() {
-  const { voos } = await dadosAdmin();
+  const voos = await opcional("/voos?incluir_encerrados=true", "Voos");
+  guardarVoos(voos);
+  const lista = voos.dados || [];
   return html`
     <div class="grade-admin">
       <div class="painel">
@@ -976,7 +1001,7 @@ async function adminVoos() {
     <h2 class="passo" style="margin-top:28px">Voos cadastrados</h2>
     <div class="tabela-envolta"><table>
       <thead><tr><th>Voo</th><th>Trecho</th><th>Partida</th><th>Ocupação</th><th>Situação</th><th>Preço</th><th>Ações</th></tr></thead>
-      <tbody>${voos.length ? voos.map((v) => html`<tr>
+      <tbody>${voos.aviso ? html`<tr><td colspan="7">${voos.aviso}</td></tr>` : lista.length ? lista.map((v) => html`<tr>
         <td><strong>${v.codigo}</strong></td><td>${v.origem} → ${v.destino}</td><td>${dataHora(v.partida)}</td>
         <td>${v.assentos_total - v.assentos_livres}/${v.assentos_total}</td>
         <td>${v.status === "CANCELADO" ? html`<span class="status CANCELADA">CANCELADO</span>`
@@ -992,14 +1017,15 @@ async function adminVoos() {
 }
 
 async function reservasDoVoo(vooId) {
-  const [reservas, usuarios] = await Promise.all([api("GET", "/reservas"), api("GET", "/usuarios")]);
-  const nomes = new Map(usuarios.map((u) => [u.id, `${u.nome} (${u.email})`]));
-  const doVoo = reservas.filter((r) => r.voo_id === vooId).sort((a, b) => a.assento.localeCompare(b.assento, "pt-BR", { numeric: true }));
+  const [reservas, usuarios] = await Promise.all([opcional("/reservas", "Reservas"), opcional("/usuarios", "Clientes")]);
+  if (reservas.aviso) return html`<p>${reservas.aviso}</p>`;
+  const nomes = new Map((usuarios.dados || []).map((u) => [u.id, `${u.nome} (${u.email})`]));
+  const doVoo = reservas.dados.filter((r) => r.voo_id === vooId).sort((a, b) => a.assento.localeCompare(b.assento, "pt-BR", { numeric: true }));
   if (!doVoo.length) return html`<p>Nenhuma reserva neste voo.</p>`;
   return html`<table>
     <thead><tr><th>Assento</th><th>Localizador</th><th>Comprador</th><th>Status</th><th>Valor</th></tr></thead>
     <tbody>${doVoo.map((r) => html`<tr><td><strong>${r.assento}</strong></td><td>${r.localizador}</td>
-      <td>${nomes.get(r.conta_id) || "Conta encerrada"}</td><td><span class="status ${r.status}">${r.status}</span></td>
+      <td>${nomes.get(r.conta_id) || (usuarios.aviso ? "—" : "Conta encerrada")}</td><td><span class="status ${r.status}">${r.status}</span></td>
       <td>${r.valor != null ? moeda.format(r.valor) : "—"}</td></tr>`)}</tbody>
   </table>`;
 }
@@ -1016,7 +1042,9 @@ const formCancelarVoo = (vooId) => html`
   </form>`;
 
 async function adminClientes() {
-  const usuarios = await api("GET", "/usuarios");
+  const resposta = await opcional("/usuarios", "Clientes");
+  if (resposta.aviso) return avisoBloco(resposta.aviso);
+  const usuarios = resposta.dados;
   return html`<p class="subtitulo">Contas desativadas não conseguem entrar e têm as sessões encerradas na hora. Se um cliente esqueceu a senha, gere uma senha temporária e informe a ele pessoalmente: no primeiro acesso, ele será obrigado a criar uma nova.</p>
     <div id="senha-gerada"></div>
     <div class="tabela-envolta"><table>
@@ -1050,12 +1078,15 @@ function tabelaReservas(reservas, porId, comAcoes = true) {
 }
 
 async function adminReservas() {
-  const { reservas, porId } = await dadosAdmin();
-  return html`<p class="subtitulo">Cancelamentos feitos aqui liberam o assento e geram estorno integral quando a reserva já foi paga.</p>${tabelaReservas(reservas, porId)}`;
+  const [reservas, voos] = await Promise.all([opcional("/reservas", "Reservas"), opcional("/voos?incluir_encerrados=true", "Voos")]);
+  const porId = guardarVoos(voos);
+  return html`<p class="subtitulo">Cancelamentos feitos aqui liberam o assento e geram estorno integral quando a reserva já foi paga.</p>${reservas.aviso ? avisoBloco(reservas.aviso) : tabelaReservas(reservas.dados, porId)}`;
 }
 
 async function adminPagamentos() {
-  const { pagamentos } = await dadosAdmin();
+  const resposta = await opcional("/pagamentos", "Pagamentos");
+  if (resposta.aviso) return avisoBloco(resposta.aviso);
+  const pagamentos = resposta.dados;
   return html`<div class="tabela-envolta"><table>
     <thead><tr><th>Reserva</th><th>Valor</th><th>Status</th><th>Cartão</th><th>Tentativas</th><th>Prazo</th><th>Pago em</th></tr></thead>
     <tbody>${pagamentos.length ? pagamentos.map((p) => {
