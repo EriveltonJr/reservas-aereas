@@ -103,6 +103,6 @@ def aplicar_cabecalhos_de_seguranca(app: FastAPI) -> None:
         resposta.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         if not request.url.path.startswith(("/docs", "/redoc", "/openapi.json")):
             resposta.headers.setdefault("Content-Security-Policy", CSP)
-        if request.url.path.startswith(("/auth", "/reservas", "/pagamentos", "/notificacoes", "/usuarios")):
+        if request.url.path.startswith(("/auth", "/reservas", "/pagamentos", "/notificacoes", "/usuarios", "/interno")):
             resposta.headers.setdefault("Cache-Control", "no-store")
         return resposta

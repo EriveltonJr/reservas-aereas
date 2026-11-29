@@ -154,7 +154,9 @@ class VooService:
                 )
                 s.commit()
                 if resultado.rowcount != 1:
-                    motivo = "Assento já ocupado"
+                    dono = s.scalar(select(Assento.reserva_id).where(Assento.id == assento_id))
+                    if dono != evento.reserva_id:
+                        motivo = "Assento já ocupado"
 
         if motivo:
             self.bus.publicar(AssentoIndisponivel(evento.reserva_id, motivo))
