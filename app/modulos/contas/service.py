@@ -3,20 +3,24 @@ import binascii
 import re
 import secrets
 import threading
+from collections.abc import Callable
 from datetime import timedelta
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from app.banco import agora, iso_utc, sessao
-from app.contratos import UsuarioAutenticado
+from app.clientes import ServicoIndisponivel
+from app.contratos import PerfisContrato, UsuarioAutenticado
+from app.imagens import ImagemInvalida, validar_imagem
 from app.modulos.contas.models import ADMIN, CLIENTE, FotoPerfil, Sessao, Usuario
-from app.politicas import BLOQUEIO_LOGIN_MINUTOS, SESSAO_HORAS, TAMANHO_MAXIMO_FOTO_KB, TENTATIVAS_LOGIN
+from app.modulos.contas.perfis import CAMPOS_PESSOAIS, PerfisLocais, perfil_vazio
+from app.politicas import BLOQUEIO_LOGIN_MINUTOS, SESSAO_HORAS, TENTATIVAS_LOGIN
 from app.seguranca import gerar_hash_senha, hash_token, verificar_senha
 
 _HASH_FICTICIO = gerar_hash_senha(secrets.token_hex(16))
 DOMINIO_ENCERRADAS = "@contas.elvoo.invalid"
-CAMPOS_PERFIL = ("nome", "telefone", "data_nascimento", "documento", "cidade", "estado", "pais")
+CAMPOS_PERFIL = ("nome", *CAMPOS_PESSOAIS)
 
 
 class ContaJaExiste(Exception):
@@ -55,20 +59,20 @@ def gerar_senha_temporaria() -> str:
     return f"{letras}-{numeros}"
 
 
-def _tipo_da_imagem(conteudo: bytes) -> str | None:
-    if conteudo.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if conteudo.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if conteudo[:4] == b"RIFF" and conteudo[8:12] == b"WEBP":
-        return "image/webp"
-    return None
-
-
 class ContaService:
-    def __init__(self) -> None:
+    def __init__(self, perfis_remotos: Callable[[], PerfisContrato | None] | None = None) -> None:
+        self._perfis_locais = PerfisLocais()
+        self._perfis_remotos = perfis_remotos
         self._falhas: dict[str, list] = {}
         self._trava = threading.Lock()
+
+    def _perfis(self) -> PerfisContrato:
+        if self._perfis_remotos is None:
+            return self._perfis_locais
+        perfis = self._perfis_remotos()
+        if perfis is None:
+            raise ServicoIndisponivel
+        return perfis
 
     def cadastrar(self, nome: str, email: str, senha: str, papel: str = CLIENTE) -> dict:
         usuario = Usuario(nome=nome.strip(), email=email.strip().lower(), senha_hash=gerar_hash_senha(senha), papel=papel)
@@ -132,27 +136,27 @@ class ContaService:
     def perfil(self, usuario_id: int) -> dict:
         with sessao() as s:
             usuario = s.get(Usuario, usuario_id)
-            tem_foto = s.get(FotoPerfil, usuario_id) is not None
-            return {
-                **_publico(usuario),
-                "telefone": usuario.telefone,
-                "data_nascimento": usuario.data_nascimento.isoformat() if usuario.data_nascimento else None,
-                "documento": usuario.documento,
-                "cidade": usuario.cidade,
-                "estado": usuario.estado,
-                "pais": usuario.pais,
-                "tem_foto": tem_foto,
-                "trocar_senha": usuario.trocar_senha,
-                "criado_em": iso_utc(usuario.criado_em),
-            }
+            conta = {**_publico(usuario), "trocar_senha": usuario.trocar_senha, "criado_em": iso_utc(usuario.criado_em)}
+        try:
+            pessoais = self._perfis().obter([usuario_id]).get(usuario_id) or perfil_vazio()
+        except ServicoIndisponivel:
+            pessoais = perfil_vazio()
+        nascimento = pessoais["data_nascimento"]
+        return {
+            **conta,
+            **{campo: pessoais[campo] for campo in CAMPOS_PESSOAIS},
+            "data_nascimento": nascimento.isoformat() if nascimento else None,
+            "tem_foto": pessoais["tem_foto"],
+        }
 
     def atualizar_perfil(self, usuario_id: int, dados: dict) -> dict:
-        with sessao() as s:
-            usuario = s.get(Usuario, usuario_id)
-            for campo in CAMPOS_PERFIL:
-                if campo in dados:
-                    setattr(usuario, campo, dados[campo])
-            s.commit()
+        pessoais = {campo: dados[campo] for campo in CAMPOS_PESSOAIS if campo in dados}
+        if pessoais:
+            self._perfis().salvar(usuario_id, pessoais)
+        if "nome" in dados:
+            with sessao() as s:
+                s.get(Usuario, usuario_id).nome = dados["nome"]
+                s.commit()
         return self.perfil(usuario_id)
 
     def salvar_foto(self, usuario_id: int, imagem: str) -> None:
@@ -163,26 +167,17 @@ class ContaService:
             conteudo = base64.b64decode(dados, validate=True)
         except (binascii.Error, ValueError) as erro:
             raise FotoInvalida("Imagem corrompida") from erro
-        if len(conteudo) > TAMANHO_MAXIMO_FOTO_KB * 1024:
-            raise FotoInvalida(f"A imagem deve ter no máximo {TAMANHO_MAXIMO_FOTO_KB} KB")
-        tipo = _tipo_da_imagem(conteudo)
-        if tipo is None:
-            raise FotoInvalida("O arquivo não é uma imagem JPG, PNG ou WebP válida")
-        with sessao() as s:
-            foto = s.get(FotoPerfil, usuario_id) or FotoPerfil(usuario_id=usuario_id)
-            foto.tipo, foto.conteudo, foto.atualizada_em = tipo, conteudo, agora()
-            s.add(foto)
-            s.commit()
+        try:
+            tipo = validar_imagem(conteudo)
+        except ImagemInvalida as erro:
+            raise FotoInvalida(str(erro)) from erro
+        self._perfis().salvar_foto(usuario_id, conteudo, tipo)
 
     def obter_foto(self, usuario_id: int) -> tuple[bytes, str] | None:
-        with sessao() as s:
-            foto = s.get(FotoPerfil, usuario_id)
-            return (foto.conteudo, foto.tipo) if foto else None
+        return self._perfis().obter_foto(usuario_id)
 
     def remover_foto(self, usuario_id: int) -> None:
-        with sessao() as s:
-            s.execute(delete(FotoPerfil).where(FotoPerfil.usuario_id == usuario_id))
-            s.commit()
+        self._perfis().remover_foto(usuario_id)
 
     def alterar_senha(self, usuario_id: int, senha_atual: str, nova_senha: str, token_atual: str | None) -> None:
         with sessao() as s:
@@ -206,11 +201,14 @@ class ContaService:
                 raise CredenciaisInvalidas
             if usuario.papel == ADMIN:
                 raise OperacaoNaoPermitida("Contas de administrador não podem ser encerradas pelo site")
+        self._perfis().apagar(usuario_id)
+        with sessao() as s:
+            usuario = s.get(Usuario, usuario_id)
             usuario.nome = "Conta encerrada"
             usuario.email = f"encerrada-{usuario.id}{DOMINIO_ENCERRADAS}"
             usuario.senha_hash = gerar_hash_senha(secrets.token_urlsafe(24))
             usuario.ativo = False
-            for campo in CAMPOS_PERFIL[1:]:
+            for campo in CAMPOS_PESSOAIS:
                 setattr(usuario, campo, None)
             s.execute(delete(FotoPerfil).where(FotoPerfil.usuario_id == usuario_id))
             s.execute(delete(Sessao).where(Sessao.usuario_id == usuario_id))
@@ -218,21 +216,28 @@ class ContaService:
 
     def listar_usuarios(self) -> list[dict]:
         with sessao() as s:
-            usuarios = s.scalars(select(Usuario).order_by(Usuario.id.desc()).limit(500))
-            return [
-                {
-                    **_publico(u),
-                    "ativo": u.ativo,
-                    "trocar_senha": u.trocar_senha,
-                    "telefone": u.telefone,
-                    "cidade": u.cidade,
-                    "estado": u.estado,
-                    "criado_em": iso_utc(u.criado_em),
-                    "ultimo_acesso": iso_utc(u.ultimo_acesso),
-                }
-                for u in usuarios
+            usuarios = [
+                u for u in s.scalars(select(Usuario).order_by(Usuario.id.desc()).limit(500))
                 if not u.email.endswith(DOMINIO_ENCERRADAS)
             ]
+        try:
+            pessoais = self._perfis().obter([u.id for u in usuarios])
+        except ServicoIndisponivel:
+            pessoais = {}
+        lista = []
+        for u in usuarios:
+            perfil = pessoais.get(u.id) or perfil_vazio()
+            lista.append({
+                **_publico(u),
+                "ativo": u.ativo,
+                "trocar_senha": u.trocar_senha,
+                "telefone": perfil["telefone"],
+                "cidade": perfil["cidade"],
+                "estado": perfil["estado"],
+                "criado_em": iso_utc(u.criado_em),
+                "ultimo_acesso": iso_utc(u.ultimo_acesso),
+            })
+        return lista
 
     def definir_ativo(self, alvo_id: int, ativo: bool, admin: UsuarioAutenticado) -> dict:
         if alvo_id == admin.id:

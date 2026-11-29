@@ -28,13 +28,10 @@ class DadosPassageiro:
 
 
 class PassageirosContrato(Protocol):
-    def criar_ou_validar(self, dados: DadosPassageiro) -> int:
-        """Cria ou valida o passageiro e devolve o identificador."""
+    def criar_ou_validar(self, dados: DadosPassageiro) -> int: ...
 
 
 class PassageiroFalso:
-    """Implementação provisória substituível pelo serviço de Passageiros."""
-
     def __init__(self) -> None:
         self._por_documento: dict[str, int] = {}
 
@@ -60,8 +57,21 @@ class UsuarioAutenticado:
 
 
 class AutenticacaoContrato(Protocol):
-    def usuario_por_token(self, token: str) -> UsuarioAutenticado | None:
-        """Devolve o usuário dono de uma sessão válida."""
+    def usuario_por_token(self, token: str) -> UsuarioAutenticado | None: ...
+
+
+class PerfisContrato(Protocol):
+    def obter(self, ids: list[int]) -> dict[int, dict]: ...
+
+    def salvar(self, usuario_id: int, dados: dict) -> None: ...
+
+    def apagar(self, usuario_id: int) -> None: ...
+
+    def obter_foto(self, usuario_id: int) -> tuple[bytes, str] | None: ...
+
+    def salvar_foto(self, usuario_id: int, conteudo: bytes, tipo: str) -> None: ...
+
+    def remover_foto(self, usuario_id: int) -> None: ...
 
 
 class Container:
@@ -70,6 +80,8 @@ class Container:
         self.bus = bus
         self.passageiros = passageiros
         self.autenticacao: AutenticacaoContrato | None = None
+        self.perfis: PerfisContrato | None = None
+        self.distribuido = False
 
     def registrar_passageiros(self, servico: PassageirosContrato) -> None:
         if not callable(getattr(servico, "criar_ou_validar", None)):
@@ -80,6 +92,11 @@ class Container:
         if not callable(getattr(servico, "usuario_por_token", None)):
             raise TypeError("o serviço de autenticação deve implementar usuario_por_token")
         self.autenticacao = servico
+
+    def registrar_perfis(self, servico: PerfisContrato) -> None:
+        if not callable(getattr(servico, "obter", None)) or not callable(getattr(servico, "salvar_foto", None)):
+            raise TypeError("o serviço de perfis deve implementar o contrato de perfis")
+        self.perfis = servico
 
 
 def aplicar_registro(modulo: object, app: FastAPI, bus: Barramento, container: Container) -> bool:
@@ -96,7 +113,6 @@ def carregar_modulos(
     container: Container,
     nomes: Iterable[str] | None = None,
 ) -> list[str]:
-    """Descobre os módulos e executa registrar(app, bus, container), quando disponível."""
     import app.modulos as pacote
 
     encontrados = {modulo.name for modulo in pkgutil.iter_modules(pacote.__path__)}

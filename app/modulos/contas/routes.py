@@ -1,10 +1,12 @@
 import re
+from dataclasses import asdict
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.contratos import UsuarioAutenticado
+from app.interno import criar_router_interno
 from app.modulos.contas.service import (
     ContaDesativada,
     ContaJaExiste,
@@ -189,6 +191,23 @@ def criar_router(servico: ContaService) -> APIRouter:
         except OperacaoNaoPermitida as erro:
             raise HTTPException(status.HTTP_409_CONFLICT, str(erro))
         apagar_cookie_sessao(resposta)
+
+    return router
+
+
+class TokenIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=1, max_length=200)
+
+
+def criar_router_interno_contas(servico: ContaService) -> APIRouter:
+    router = criar_router_interno()
+
+    @router.post("/autenticacao/validar")
+    def validar(dados: TokenIn) -> dict:
+        usuario = servico.usuario_por_token(dados.token)
+        return {"usuario": asdict(usuario) if usuario else None}
 
     return router
 
