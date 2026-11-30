@@ -97,10 +97,12 @@ def test_assento_ocupado_cancela_a_segunda_reserva(sistema):
 
 def test_mesmo_documento_reaproveita_passageiro_nas_reservas(sistema):
     s = sistema(*TODOS)
-    voo_id = s.admin().post("/voos", json=dados_voo()).json()["id"]
+    admin = s.admin()
+    voo_id = admin.post("/voos", json=dados_voo()).json()["id"]
+    outro_voo = admin.post("/voos", json=dados_voo("EL200")).json()["id"]
     cliente = s.cliente()
 
     primeira = cliente.post("/reservas", json=dados_reserva(voo_id, "1A")).json()
-    segunda = cliente.post("/reservas", json=dados_reserva(voo_id, "1B")).json()
+    segunda = cliente.post("/reservas", json=dados_reserva(outro_voo, "1B")).json()
 
     assert primeira["passageiro_id"] == segunda["passageiro_id"]

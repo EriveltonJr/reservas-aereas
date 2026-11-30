@@ -1,5 +1,7 @@
 import importlib
 import pkgutil
+import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol
@@ -18,6 +20,22 @@ ORDEM_MODULOS = (
     "notificacoes",
     "saga",
 )
+
+
+class DadosPassageiroDivergentes(ValueError):
+    pass
+
+
+def normalizar_documento(documento: str) -> str:
+    return re.sub(r"[\s.\-]", "", documento).upper()
+
+
+def mesmo_nome(primeiro: str, segundo: str) -> bool:
+    def comparavel(nome: str) -> str:
+        sem_acento = "".join(c for c in unicodedata.normalize("NFKD", nome) if not unicodedata.combining(c))
+        return " ".join(sem_acento.casefold().split())
+
+    return comparavel(primeiro) == comparavel(segundo)
 
 
 @dataclass(frozen=True)

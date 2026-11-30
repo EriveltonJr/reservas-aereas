@@ -1,8 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.contratos import UsuarioAutenticado
+from app.contratos import DadosPassageiroDivergentes, UsuarioAutenticado
 from app.modulos.reservas.schemas import ReservaIn
-from app.modulos.reservas.service import CancelamentoNaoPermitido, ReservaNaoEncontrada, ReservaService
+from app.modulos.reservas.service import (
+    CancelamentoNaoPermitido,
+    PassageiroJaReservado,
+    ReservaNaoEncontrada,
+    ReservaService,
+)
 from app.seguranca import exigir_usuario
 
 NAO_ENCONTRADA = "Reserva não encontrada"
@@ -14,9 +19,19 @@ def criar_router(servico: ReservaService) -> APIRouter:
     @router.post("", status_code=status.HTTP_201_CREATED)
     def criar_reserva(dados: ReservaIn, usuario: UsuarioAutenticado = Depends(exigir_usuario)) -> dict:
         passageiro = dados.passageiro
-        return servico.criar(
-            dados.voo_id, dados.assento, passageiro.nome, passageiro.documento, passageiro.email, usuario.id
-        )
+        try:
+            return servico.criar(
+                dados.voo_id, dados.assento, passageiro.nome, passageiro.documento, passageiro.email, usuario.id
+            )
+        except DadosPassageiroDivergentes:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "O nome do passageiro não confere com o documento informado. Use o nome como está no documento.",
+            )
+        except PassageiroJaReservado:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Este passageiro já tem uma reserva ativa neste voo")
+        except ValueError:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Documento do passageiro inválido")
 
     @router.get("")
     def listar_reservas(usuario: UsuarioAutenticado = Depends(exigir_usuario)) -> list[dict]:

@@ -4,7 +4,7 @@ from datetime import date
 
 import httpx
 
-from app.contratos import DadosPassageiro, UsuarioAutenticado
+from app.contratos import DadosPassageiro, DadosPassageiroDivergentes, UsuarioAutenticado
 from app.distribuido import CanalInterno, FalhaDeComunicacao
 
 log = logging.getLogger("elvoo.distribuido")
@@ -63,6 +63,8 @@ class PassageirosHTTP(_ClienteInterno):
         except FalhaDeComunicacao as falha:
             log.warning("chamada a %s falhou: %s", self.servico, falha.status)
             raise ServicoIndisponivel from None
+        if resposta.status_code == 409:
+            raise DadosPassageiroDivergentes
         if resposta.status_code == 422:
             raise ValueError("documento inválido")
         if resposta.status_code != 200:

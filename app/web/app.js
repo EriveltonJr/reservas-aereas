@@ -669,6 +669,8 @@ function bandeiraCartao(numero) {
   return "";
 }
 
+const digitosCvv = (numero) => (bandeiraCartao(numero.replace(/\D/g, "")) === "Amex" ? 4 : 3);
+
 function formatarNumeroCartao(valor) {
   const d = valor.replace(/\D/g, "").slice(0, 19);
   if (/^3[47]/.test(d)) return [d.slice(0, 4), d.slice(4, 10), d.slice(10, 15)].filter(Boolean).join(" ");
@@ -725,7 +727,7 @@ async function telaPagamento(reservaId) {
             <p class="seguro">${icone("i-escudo", 16)} Não armazenamos o número completo nem o CVV do seu cartão.</p>
           </form>
           <div class="teste">
-            <strong>Ambiente de demonstração:</strong> nenhum valor é cobrado. Use um cartão de teste (clique para preencher), qualquer validade futura e CVV de 3 dígitos:
+            <strong>Ambiente de demonstração:</strong> nenhum valor é cobrado. Use um cartão de teste (clique para preencher), qualquer validade futura e CVV de 3 dígitos (4 no American Express):
             <ul>${CARTOES_TESTE.map(([n, d]) => html`<li><code data-acao="usar-cartao" data-numero="${n}">${n}</code> — ${d}</li>`)}</ul>
           </div>
         </div>
@@ -769,6 +771,7 @@ function atualizarCartaoVisual() {
   $("#cv-bandeira").textContent = bandeiraCartao(digitos);
   $("#cv-titular").textContent = $("#k-titular").value || "SEU NOME";
   $("#cv-validade").textContent = $("#k-validade").value || "MM/AA";
+  $("#k-cvv").placeholder = digitosCvv(digitos) === 4 ? "1234" : "123";
 }
 
 /* ---------- Bilhete e reservas do cliente ---------- */
@@ -1385,7 +1388,7 @@ const ACOES = {
     $("#k-numero").value = codigo.dataset.numero;
     if (!$("#k-titular").value) $("#k-titular").value = (estado.usuario?.nome || "").toUpperCase();
     if (!$("#k-validade").value) $("#k-validade").value = "12/30";
-    if (!$("#k-cvv").value) $("#k-cvv").value = "123";
+    if ($("#k-cvv").value.length !== digitosCvv(codigo.dataset.numero)) $("#k-cvv").value = digitosCvv(codigo.dataset.numero) === 4 ? "1234" : "123";
     atualizarCartaoVisual();
   },
   "pedir-cancelamento"(botao) { $(`#confirmar-${botao.dataset.id}`).hidden = false; },
@@ -1668,6 +1671,11 @@ const FORMULARIOS = {
     const dados = Object.fromEntries(new FormData(form));
     if (!NUMEROS_TESTE.has(dados.numero.replace(/\D/g, ""))) {
       return mostrarErro(form, "Ambiente acadêmico: use um dos cartões de teste abaixo. Cartões reais não são aceitos nem enviados ao servidor.");
+    }
+    if (dados.cvv.length !== digitosCvv(dados.numero)) {
+      return mostrarErro(form, digitosCvv(dados.numero) === 4
+        ? "O American Express usa código de segurança de 4 dígitos, impresso na frente do cartão."
+        : "O código de segurança tem 3 dígitos, impressos no verso do cartão.");
     }
     await ocupado($("button[type=submit]", form), async () => {
       try {

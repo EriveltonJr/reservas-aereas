@@ -9,7 +9,7 @@ def test_mesmo_documento_retorna_o_mesmo_id(sistema):
         DadosPassageiro("Ana Souza", "12345", "ana@exemplo.com")
     )
     segundo = servico.criar_ou_validar(
-        DadosPassageiro("Ana Costa", "12345", "outro@exemplo.com")
+        DadosPassageiro("ANA SOUZA", "12345", "outro@exemplo.com")
     )
 
     assert primeiro == segundo

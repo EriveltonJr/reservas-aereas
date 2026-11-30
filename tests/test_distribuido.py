@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app.banco import sessao
 from app.clientes import AutenticacaoHTTP, PassageirosHTTP, PerfisHTTP
-from app.contratos import ORDEM_MODULOS, DadosPassageiro, UsuarioAutenticado
+from app.contratos import ORDEM_MODULOS, DadosPassageiro, DadosPassageiroDivergentes, UsuarioAutenticado
 from app.distribuido import (
     CABECALHO_CHAVE,
     CONSUMIDORES,
@@ -161,9 +161,9 @@ def _voo(app, codigo: str = "EL100") -> int:
     return voo["id"]
 
 
-def _reservar(app, voo_id: int, assento: str = "1A", conta_id: int = 7) -> dict:
+def _reservar(app, voo_id: int, assento: str = "1A", conta_id: int = 7, documento: str = "12345") -> dict:
     return ReservaService(app.state.bus, app.state.container).criar(
-        voo_id, assento, "Ana Souza", "12345", "ana@exemplo.com", conta_id
+        voo_id, assento, "Ana Souza", documento, "ana@exemplo.com", conta_id
     )
 
 
@@ -246,7 +246,7 @@ def test_compensacao_atravessa_os_processos(rede):
     apps = rede.montar("reservas", "passageiros", "voos", "pagamentos", "notificacoes", "saga")
     voo_id = _voo(apps["voos"])
     primeira = _reservar(apps["reservas"], voo_id)
-    segunda = _reservar(apps["reservas"], voo_id, conta_id=8)
+    segunda = _reservar(apps["reservas"], voo_id, conta_id=8, documento="67890")
 
     assert rede.destinos("AssentoIndisponivel") == ["saga"]
     assert rede.destinos("CancelarReserva") == []
@@ -352,7 +352,7 @@ def test_disjuntor_pula_destino_que_falhou_e_volta_a_tentar_depois(rede):
 
     _reservar(apps["reservas"], voo_id, "1A")
     assert rede.destinos("ReservaCriada").count("pagamentos") == 3
-    _reservar(apps["reservas"], voo_id, "1B")
+    _reservar(apps["reservas"], voo_id, "1B", documento="67890")
     assert rede.destinos("ReservaCriada").count("pagamentos") == 3
 
     relogio[0] += 31
@@ -421,6 +421,9 @@ def test_cliente_de_passageiros_segue_o_contrato(rede):
     assert cliente.criar_ou_validar(DadosPassageiro("Bruno Lima", "67890", "bruno@exemplo.com")) != primeiro
     with pytest.raises(ValueError):
         cliente.criar_ou_validar(DadosPassageiro("Sem Documento", "   ", "x@exemplo.com"))
+    with pytest.raises(DadosPassageiroDivergentes):
+        cliente.criar_ou_validar(DadosPassageiro("Outra Pessoa", "123-45", "x@exemplo.com"))
+    assert cliente.criar_ou_validar(DadosPassageiro("ANA SOUZA", "1.2345", "ana@exemplo.com")) == primeiro
 
 
 def test_cliente_de_perfis_segue_o_contrato_local(rede):

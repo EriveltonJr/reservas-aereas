@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.banco import agora, iso_utc, sessao
 from app.barramento import Barramento
-from app.contratos import Container, DadosPassageiro, UsuarioAutenticado
+from app.contratos import Container, DadosPassageiro, UsuarioAutenticado, normalizar_documento
 from app.eventos import (
     CancelamentoSolicitado,
     CancelarReserva,
@@ -26,6 +26,10 @@ class ReservaNaoEncontrada(Exception):
 
 
 class CancelamentoNaoPermitido(Exception):
+    pass
+
+
+class PassageiroJaReservado(Exception):
     pass
 
 
@@ -64,8 +68,11 @@ class ReservaService:
     def criar(
         self, voo_id: int, assento: str, nome: str, documento: str, email: str, conta_id: int | None = None
     ) -> dict:
+        documento = normalizar_documento(documento)
         passageiro_id = self.container.passageiros.criar_ou_validar(DadosPassageiro(nome, documento, email))
         with sessao() as s:
+            if self._reserva_ativa(s, voo_id, passageiro_id):
+                raise PassageiroJaReservado
             reserva = Reserva(
                 localizador=self._novo_localizador(s),
                 conta_id=conta_id,
@@ -143,6 +150,17 @@ class ReservaService:
         self.bus.publicar(
             ReservaCancelada(reserva.id, reserva.passageiro_id, evento.motivo, reserva.conta_id, reserva.localizador)
         )
+
+    @staticmethod
+    def _reserva_ativa(s, voo_id: int, passageiro_id: int) -> bool:
+        prazo = agora() - timedelta(minutes=PRAZO_PAGAMENTO_MINUTOS)
+        return s.scalar(
+            select(Reserva.id).where(
+                Reserva.voo_id == voo_id,
+                Reserva.passageiro_id == passageiro_id,
+                (Reserva.status == CONFIRMADA) | ((Reserva.status == PENDENTE) & (Reserva.criada_em > prazo)),
+            ).limit(1)
+        ) is not None
 
     @staticmethod
     def _pode_ver(reserva: Reserva, usuario: UsuarioAutenticado | None) -> bool:
