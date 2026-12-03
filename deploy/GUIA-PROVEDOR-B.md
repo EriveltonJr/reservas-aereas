@@ -68,14 +68,15 @@ sudo chmod 600 /etc/elvoo/elvoo.env
 O systemd lê o `EnvironmentFile` como root, antes de trocar para o usuário
 `elvoo`. Por isso o arquivo pode ter dono root e permissão 600.
 
-O arquivo tem só duas variáveis:
+Na instalação com systemd, o arquivo precisa de duas variáveis:
 
 - `RESERVAS_CHAVE_INTERNA`: precisa ser **a mesma** em todos os serviços dos dois
   provedores. Gere com `python -c "import secrets; print(secrets.token_urlsafe(32))"`,
   combine a chave com o Francisco por um canal privado e nunca a coloque em
   commit, issue ou print.
-- `RESERVAS_PARES`: no Provedor B, troque a linha do exemplo por esta, usando os
-  IPs fixos reais:
+- `RESERVAS_PARES`: no Provedor B, acrescente esta linha, usando os IPs fixos
+  reais. A linha `PROVEDOR_B_IP` do exemplo só é usada na execução com contêineres
+  do Provedor A e pode ser apagada aqui.
 
 ```text
 RESERVAS_PARES=contas=http://203.0.113.10:8001,voos=http://203.0.113.10:8002,reservas=http://203.0.113.10:8003,passageiros=http://127.0.0.1:8004,pagamentos=http://127.0.0.1:8005,notificacoes=http://127.0.0.1:8006,saga=http://127.0.0.1:8007
@@ -120,7 +121,6 @@ Siga esta ordem, nos dois provedores:
 
 ```bash
 sudo systemctl enable --now elvoo-passageiros
-# espere o Francisco subir Contas, Voos e Reservas no A
 sudo systemctl enable --now elvoo-pagamentos elvoo-notificacoes elvoo-saga
 ```
 

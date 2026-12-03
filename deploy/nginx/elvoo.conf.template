@@ -1,0 +1,59 @@
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+server {
+    listen 80 default_server;
+    server_name _;
+
+    server_tokens off;
+    client_max_body_size 1m;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Chave-Interna   "";
+    proxy_hide_header Server;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 30s;
+
+    set $contas       http://contas:8000;
+    set $voos         http://voos:8000;
+    set $reservas     http://reservas:8000;
+    set $pagamentos   http://${PROVEDOR_B_IP}:8005;
+    set $notificacoes http://${PROVEDOR_B_IP}:8006;
+
+    location = /saude {
+        allow 127.0.0.1;
+        deny all;
+        access_log off;
+        default_type text/plain;
+        return 200 "ok";
+    }
+
+    location ^~ /interno      { return 404; }
+    location ^~ /docs         { return 404; }
+    location ^~ /redoc        { return 404; }
+    location = /openapi.json  { return 404; }
+
+    location ^~ /auth     { proxy_pass $contas; }
+    location ^~ /usuarios { proxy_pass $contas; }
+    location ^~ /voos     { proxy_pass $voos; }
+    location ^~ /reservas { proxy_pass $reservas; }
+
+    location ^~ /pagamentos {
+        proxy_pass $pagamentos;
+        error_page 502 504 = @indisponivel;
+    }
+    location ^~ /notificacoes {
+        proxy_pass $notificacoes;
+        error_page 502 504 = @indisponivel;
+    }
+
+    location / { proxy_pass $contas; }
+
+    location @indisponivel {
+        default_type application/json;
+        add_header Retry-After 10 always;
+        return 503 '{"detail":"Serviço temporariamente indisponível. Tente novamente em instantes."}';
+    }
+}

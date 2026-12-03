@@ -158,6 +158,48 @@ fotos), em HTML, CSS e JavaScript, sem bibliotecas.
 Os mesmos módulos podem rodar como processos separados, em dois provedores de
 nuvem, conversando por HTTP. Sem as variáveis abaixo, tudo roda como monólito.
 
+```mermaid
+flowchart LR
+    Cliente([Navegador · ELVoo]) -- "HTTP :80" --> Gateway
+
+    subgraph A[Provedor A · AWS]
+        Gateway[Gateway nginx]
+        Contas[Contas + site :8001]
+        Voos[Voos :8002]
+        Reservas[Reservas :8003]
+    end
+
+    subgraph B[Provedor B]
+        Passageiros[Passageiros :8004]
+        Pagamentos[Pagamentos :8005]
+        Notificacoes[Notificações :8006]
+        Saga[Saga :8007]
+    end
+
+    Gateway -- "/, /auth, /usuarios" --> Contas
+    Gateway -- "/voos" --> Voos
+    Gateway -- "/reservas" --> Reservas
+    Gateway -- "/pagamentos" --> Pagamentos
+    Gateway -- "/notificacoes" --> Notificacoes
+
+    Reservas -- "/interno/passageiros" --> Passageiros
+    Contas -- "/interno/perfis e /interno/fotos" --> Passageiros
+    Voos & Reservas & Pagamentos & Notificacoes -- "/interno/autenticacao/validar" --> Contas
+
+    Voos & Reservas & Pagamentos & Notificacoes & Saga <-.-> Eventos{{"Eventos · POST /interno/eventos"}}
+```
+
+- **Gateway:** único ponto aberto ao navegador; bloqueia `/interno` e a documentação
+  e responde 503 quando Pagamentos ou Notificações estão fora do ar.
+- **Chamadas síncronas** (linhas cheias): rotas `/interno` com `X-Chave-Interna`.
+- **Eventos** (linhas pontilhadas): o barramento em memória do monólito vira um
+  `POST /interno/eventos` enviado direto a cada serviço consumidor, com `event_id`
+  para descartar repetições. O nó "Eventos" só representa essa troca; não existe
+  um servidor de mensagens separado.
+- **Banco:** cada serviço tem seu próprio SQLite; não há banco compartilhado.
+- **Entre provedores:** HTTP direto ou, recomendado, pelo túnel WireGuard
+  (`10.10.0.1` ↔ `10.10.0.2`).
+
 | Variável | Finalidade |
 |---|---|
 | `RESERVAS_MODULOS` | Módulos deste processo, separados por vírgula |
@@ -178,6 +220,86 @@ Para criar o admin no modo distribuído, aponte o comando para o banco do Contas
 ```bash
 RESERVAS_DATABASE_URL=sqlite:////var/lib/elvoo/contas.db python -m app.modulos.contas criar-admin admin@exemplo.com --nome "Administrador"
 ```
+
+## Execução com contêineres (Provedor A, Trabalho 3.2)
+
+Uma única imagem serve a todos os serviços: a variável `RESERVAS_MODULOS` decide o
+que cada contêiner carrega. O [`Dockerfile`](Dockerfile) tem dois estágios, usa
+`python:3.12-slim` e roda com um usuário sem privilégios (UID 1001). A imagem leva
+só `app/` e as dependências: nada de `.env`, bancos, `.git` ou testes.
+
+O [`compose.aws.yml`](compose.aws.yml) sobe o lado AWS:
+
+| Serviço | Porta no host | Limite de memória |
+|---|---|---|
+| gateway (`nginx:1.27-alpine`) | 80 | 64 MB |
+| contas (com o site) | 8001 | 192 MB |
+| voos | 8002 | 160 MB |
+| reservas | 8003 | 160 MB |
+
+São 576 MB no total, o que cabe numa t3.micro de 1 GB. Os serviços se encontram
+pelo nome na rede do compose (`http://contas:8000`). O endereço do Provedor B vem da
+variável `PROVEDOR_B_IP`. O gateway usa
+[`deploy/nginx/elvoo.conf.template`](deploy/nginx/elvoo.conf.template), com as mesmas
+regras do nginx do host: 404 em `/interno`, `/docs`, `/redoc` e `/openapi.json`, e
+503 amigável para Pagamentos e Notificações.
+
+Se a versão com systemd estiver no ar, pare-a antes, para liberar as portas:
+
+```bash
+sudo systemctl disable --now nginx elvoo-contas elvoo-voos elvoo-reservas
+```
+
+**Bancos.** Cada serviço tem um arquivo SQLite numa pasta própria em
+`/var/lib/elvoo`, montada no contêiner. A pasta pertence ao UID 1001 e só ele
+consegue lê-la:
+
+```bash
+sudo mkdir -p /var/lib/elvoo/contas /var/lib/elvoo/voos /var/lib/elvoo/reservas
+sudo chown -R 1001:1001 /var/lib/elvoo/contas /var/lib/elvoo/voos /var/lib/elvoo/reservas
+sudo chmod 700 /var/lib/elvoo/contas /var/lib/elvoo/voos /var/lib/elvoo/reservas
+```
+
+Vindo da versão com systemd, mova antes cada banco para a sua pasta (por exemplo,
+`sudo mv /var/lib/elvoo/contas.db /var/lib/elvoo/contas/`) e repita o `chown`.
+
+**Segredos.** Copie o [`.env.exemplo`](.env.exemplo) para `/etc/elvoo/elvoo.env`
+(dono root, permissão 600) e preencha `RESERVAS_CHAVE_INTERNA` e `PROVEDOR_B_IP`. O
+arquivo fica na VM, fora do repositório e fora da imagem. Com o túnel WireGuard,
+acrescente `ELVOO_IP_PUBLICACAO=10.10.0.1` para publicar 8001 a 8003 só no túnel.
+
+**Subir e criar o admin:**
+
+```bash
+sudo docker compose --env-file /etc/elvoo/elvoo.env -f compose.aws.yml up -d --build --wait
+sudo docker compose --env-file /etc/elvoo/elvoo.env -f compose.aws.yml exec contas \
+  python -m app.modulos.contas criar-admin admin@exemplo.com --nome "Administrador"
+```
+
+O `--wait` só termina quando os healthchecks dos quatro serviços passam. Sem a
+chave, `/interno/eventos` responde 401 nas portas 8001 a 8003.
+
+**Firewall.** O Docker publica as portas com regras próprias no iptables, por fora
+do `ufw`, então uma regra do `ufw` não protege 8001 a 8003. Na AWS, restrinja essas
+portas ao IP do Provedor B no Security Group. No próprio host, use a chain
+`DOCKER-USER`, trocando `INTERFACE_PUBLICA` pela interface de `ip route show
+default`:
+
+```bash
+sudo iptables -I DOCKER-USER -i INTERFACE_PUBLICA -p tcp -m conntrack --ctorigdstport 8001:8003 --ctdir ORIGINAL ! -s IP_DO_PROVEDOR_B -j DROP
+```
+
+**Simular a queda do Provedor B.** Pelo mesmo motivo, o `ufw` também não bloqueia o
+tráfego que sai dos contêineres. Para cortar a comunicação com o B, use a chain
+`DOCKER-USER`:
+
+```bash
+sudo iptables -I DOCKER-USER -d IP_DO_PROVEDOR_B -j DROP
+sudo iptables -I DOCKER-USER -s IP_DO_PROVEDOR_B -j DROP
+```
+
+Para restaurar, rode os mesmos comandos trocando `-I` por `-D`. Essas regras não
+sobrevivem a uma reinicialização da VM.
 
 ## Modelo de dados e segurança
 

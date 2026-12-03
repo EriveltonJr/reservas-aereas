@@ -1,0 +1,93 @@
+name: elvoo-aws
+
+x-pares: &pares "contas=http://contas:8000,voos=http://voos:8000,reservas=http://reservas:8000,passageiros=http://${PROVEDOR_B_IP:?defina PROVEDOR_B_IP no arquivo de ambiente}:8004,pagamentos=http://${PROVEDOR_B_IP}:8005,notificacoes=http://${PROVEDOR_B_IP}:8006,saga=http://${PROVEDOR_B_IP}:8007"
+
+x-servico: &servico
+  build: .
+  image: elvoo:local
+  restart: unless-stopped
+  env_file:
+    - ${ELVOO_ENV_FILE:-/etc/elvoo/elvoo.env}
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3)"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 20s
+    start_interval: 2s
+
+services:
+  contas:
+    <<: *servico
+    environment:
+      RESERVAS_MODULOS: contas
+      SERVIR_SITE: "1"
+      RESERVAS_DATABASE_URL: sqlite:////var/lib/elvoo/contas.db
+      RESERVAS_PARES: *pares
+    volumes:
+      - ${ELVOO_DADOS:-/var/lib/elvoo}/contas:/var/lib/elvoo
+    ports:
+      - "${ELVOO_IP_PUBLICACAO:-0.0.0.0}:8001:8000"
+    mem_limit: 192m
+
+  voos:
+    <<: *servico
+    environment:
+      RESERVAS_MODULOS: voos
+      RESERVAS_DATABASE_URL: sqlite:////var/lib/elvoo/voos.db
+      RESERVAS_PARES: *pares
+    volumes:
+      - ${ELVOO_DADOS:-/var/lib/elvoo}/voos:/var/lib/elvoo
+    ports:
+      - "${ELVOO_IP_PUBLICACAO:-0.0.0.0}:8002:8000"
+    mem_limit: 160m
+    depends_on:
+      contas:
+        condition: service_healthy
+
+  reservas:
+    <<: *servico
+    environment:
+      RESERVAS_MODULOS: reservas
+      RESERVAS_DATABASE_URL: sqlite:////var/lib/elvoo/reservas.db
+      RESERVAS_PARES: *pares
+    volumes:
+      - ${ELVOO_DADOS:-/var/lib/elvoo}/reservas:/var/lib/elvoo
+    ports:
+      - "${ELVOO_IP_PUBLICACAO:-0.0.0.0}:8003:8000"
+    mem_limit: 160m
+    depends_on:
+      contas:
+        condition: service_healthy
+
+  gateway:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    environment:
+      PROVEDOR_B_IP: ${PROVEDOR_B_IP}
+    volumes:
+      - ./deploy/nginx/elvoo.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports:
+      - "${ELVOO_PORTA_HTTP:-80}:80"
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/saude"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+      start_interval: 2s
+    depends_on:
+      contas:
+        condition: service_healthy
+      voos:
+        condition: service_healthy
+      reservas:
+        condition: service_healthy
