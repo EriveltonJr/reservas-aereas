@@ -1,0 +1,164 @@
+services:
+  passageiros:
+    build: .
+    container_name: elvoo-passageiros
+    env_file:
+      - /etc/elvoo/elvoo.env
+    environment:
+      RESERVAS_MODULOS: passageiros
+      RESERVAS_DATABASE_URL: sqlite:////data/passageiros.db
+    ports:
+      - "8004:8004"
+    volumes:
+      - /var/lib/elvoo:/data
+    command:
+      - python
+      - -m
+      - uvicorn
+      - app.main:criar_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8004"
+      - --workers
+      - "1"
+      - --no-server-header
+    restart: unless-stopped
+    mem_limit: 256m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import socket
+          s = socket.create_connection(("127.0.0.1", 8004), 2)
+          s.close()
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  pagamentos:
+    build: .
+    container_name: elvoo-pagamentos
+    env_file:
+      - /etc/elvoo/elvoo.env
+    environment:
+      RESERVAS_MODULOS: pagamentos
+      RESERVAS_DATABASE_URL: sqlite:////data/pagamentos.db
+    ports:
+      - "8005:8005"
+    volumes:
+      - /var/lib/elvoo:/data
+    command:
+      - python
+      - -m
+      - uvicorn
+      - app.main:criar_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8005"
+      - --workers
+      - "1"
+      - --no-server-header
+    restart: unless-stopped
+    mem_limit: 256m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import socket
+          s = socket.create_connection(("127.0.0.1", 8005), 2)
+          s.close()
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  notificacoes:
+    build: .
+    container_name: elvoo-notificacoes
+    env_file:
+      - /etc/elvoo/elvoo.env
+    environment:
+      RESERVAS_MODULOS: notificacoes
+      RESERVAS_DATABASE_URL: sqlite:////data/notificacoes.db
+    ports:
+      - "8006:8006"
+    volumes:
+      - /var/lib/elvoo:/data
+    command:
+      - python
+      - -m
+      - uvicorn
+      - app.main:criar_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8006"
+      - --workers
+      - "1"
+      - --no-server-header
+    restart: unless-stopped
+    mem_limit: 256m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import socket
+          s = socket.create_connection(("127.0.0.1", 8006), 2)
+          s.close()
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  saga:
+    build: .
+    container_name: elvoo-saga
+    env_file:
+      - /etc/elvoo/elvoo.env
+    environment:
+      RESERVAS_MODULOS: saga
+      RESERVAS_DATABASE_URL: sqlite:////data/saga.db
+    ports:
+      - "8007:8007"
+    volumes:
+      - /var/lib/elvoo:/data
+    command:
+      - python
+      - -m
+      - uvicorn
+      - app.main:criar_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8007"
+      - --workers
+      - "1"
+      - --no-server-header
+    restart: unless-stopped
+    mem_limit: 256m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import socket
+          s = socket.create_connection(("127.0.0.1", 8007), 2)
+          s.close()
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
