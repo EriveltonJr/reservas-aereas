@@ -1,0 +1,52 @@
+{
+  "rotulo": "3.1",
+  "cenario": "login",
+  "usuarios": 5,
+  "repeticao": 2,
+  "duracao_s": 20,
+  "aquecimento_s": 3,
+  "pausa_ms": 1000,
+  "resumo": {
+    "GET /auth/eu": {
+      "requisicoes": 88,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "media_ms": 35.38,
+      "p50_ms": 32.07,
+      "p95_ms": 47.44,
+      "p99_ms": 70.34,
+      "max_ms": 74.51
+    },
+    "POST /auth/entrar": {
+      "requisicoes": 88,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "media_ms": 76.07,
+      "p50_ms": 67.19,
+      "p95_ms": 119.79,
+      "p99_ms": 170.23,
+      "max_ms": 183.17
+    },
+    "POST /auth/sair": {
+      "requisicoes": 88,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "media_ms": 13.56,
+      "p50_ms": 10.76,
+      "p95_ms": 23.83,
+      "p99_ms": 38.69,
+      "max_ms": 47.57
+    },
+    "TOTAL": {
+      "requisicoes": 264,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "vazao_req_s": 13.2,
+      "media_ms": 41.67,
+      "p50_ms": 32.11,
+      "p95_ms": 86.47,
+      "p99_ms": 132.56,
+      "max_ms": 183.17
+    }
+  }
+}

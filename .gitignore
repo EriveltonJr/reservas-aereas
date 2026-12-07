@@ -39,3 +39,6 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 *.log
+carga/resultados_*/
+carga/fumaca/
+carga/.venv/

@@ -1,0 +1,22 @@
+{
+  "rotulo": "3.2",
+  "cenario": "login",
+  "usuarios": 200,
+  "repeticao": 1,
+  "duracao_s": 20,
+  "aquecimento_s": 3,
+  "pausa_ms": 0,
+  "resumo": {
+    "TOTAL": {
+      "requisicoes": 0,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "vazao_req_s": 0.0,
+      "media_ms": 0.0,
+      "p50_ms": NaN,
+      "p95_ms": NaN,
+      "p99_ms": NaN,
+      "max_ms": 0.0
+    }
+  }
+}

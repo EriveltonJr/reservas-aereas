@@ -1,0 +1,42 @@
+{
+  "rotulo": "3.2",
+  "cenario": "leitura",
+  "usuarios": 100,
+  "repeticao": 2,
+  "duracao_s": 20,
+  "aquecimento_s": 3,
+  "pausa_ms": 1000,
+  "resumo": {
+    "GET /voos": {
+      "requisicoes": 1137,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "media_ms": 381.63,
+      "p50_ms": 345.06,
+      "p95_ms": 794.78,
+      "p99_ms": 868.01,
+      "max_ms": 933.69
+    },
+    "GET /voos/{id}": {
+      "requisicoes": 1147,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "media_ms": 369.97,
+      "p50_ms": 360.01,
+      "p95_ms": 629.55,
+      "p99_ms": 726.39,
+      "max_ms": 960.7
+    },
+    "TOTAL": {
+      "requisicoes": 2284,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "vazao_req_s": 114.2,
+      "media_ms": 375.78,
+      "p50_ms": 351.16,
+      "p95_ms": 719.36,
+      "p99_ms": 839.91,
+      "max_ms": 960.7
+    }
+  }
+}

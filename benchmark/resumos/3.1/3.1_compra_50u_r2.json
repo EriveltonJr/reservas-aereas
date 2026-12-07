@@ -1,0 +1,72 @@
+{
+  "rotulo": "3.1",
+  "cenario": "compra",
+  "usuarios": 50,
+  "repeticao": 2,
+  "duracao_s": 20,
+  "aquecimento_s": 3,
+  "pausa_ms": 1000,
+  "resumo": {
+    "GET /reservas/{id}": {
+      "requisicoes": 234,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "media_ms": 48.47,
+      "p50_ms": 36.5,
+      "p95_ms": 150.06,
+      "p99_ms": 187.98,
+      "max_ms": 538.62
+    },
+    "GET /voos": {
+      "requisicoes": 229,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "media_ms": 275.48,
+      "p50_ms": 322.4,
+      "p95_ms": 501.37,
+      "p99_ms": 544.22,
+      "max_ms": 564.16
+    },
+    "GET /voos/{id}": {
+      "requisicoes": 208,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "media_ms": 227.53,
+      "p50_ms": 270.97,
+      "p95_ms": 395.53,
+      "p99_ms": 496.72,
+      "max_ms": 554.24
+    },
+    "POST /pagamentos/{id}": {
+      "requisicoes": 234,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "media_ms": 1143.66,
+      "p50_ms": 1046.1,
+      "p95_ms": 2550.89,
+      "p99_ms": 2866.1,
+      "max_ms": 2956.72
+    },
+    "POST /reservas": {
+      "requisicoes": 195,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "media_ms": 1611.09,
+      "p50_ms": 1789.56,
+      "p95_ms": 2542.35,
+      "p99_ms": 2752.45,
+      "max_ms": 2804.16
+    },
+    "TOTAL": {
+      "requisicoes": 1100,
+      "erros": 0,
+      "taxa_erro_pct": 0.0,
+      "vazao_req_s": 55.0,
+      "media_ms": 639.57,
+      "p50_ms": 325.54,
+      "p95_ms": 2237.23,
+      "p99_ms": 2701.93,
+      "max_ms": 2956.72
+    }
+  }
+}
