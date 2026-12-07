@@ -7,6 +7,7 @@ from app.banco import agora, iso_utc, sessao
 from app.barramento import Barramento
 from app.eventos import AssentoBloqueado, AssentoIndisponivel, LiberarAssento, ReservaCriada, VooCancelado
 from app.modulos.voos.models import ATIVO, BLOQUEADO, CANCELADO, LIVRE, Assento, Voo
+from app.paginacao import Pagina, recortar
 from app.politicas import ANTECEDENCIA_MINIMA_COMPRA_HORAS
 
 
@@ -77,7 +78,13 @@ class VooService:
                 raise VooJaExiste(voo.codigo) from erro
             return _voo_dict(voo)
 
-    def listar(self, incluir_encerrados: bool = False) -> list[dict]:
+    @staticmethod
+    def _filtro_listagem(consulta, incluir_encerrados: bool):
+        if incluir_encerrados:
+            return consulta
+        return consulta.where(Voo.partida > _limite_compra(), Voo.status == ATIVO)
+
+    def listar(self, incluir_encerrados: bool = False, pagina: Pagina | None = None) -> list[dict]:
         livres = func.coalesce(func.sum(case((Assento.status == LIVRE, 1), else_=0)), 0)
         total = func.count(Assento.id)
         consulta = (
@@ -85,15 +92,18 @@ class VooService:
             .outerjoin(Assento, Assento.voo_id == Voo.id)
             .group_by(Voo.id)
             .order_by(Voo.partida, Voo.id)
-            .limit(200)
         )
-        if not incluir_encerrados:
-            consulta = consulta.where(Voo.partida > _limite_compra(), Voo.status == ATIVO)
+        consulta = recortar(self._filtro_listagem(consulta, incluir_encerrados), pagina, 200)
         with sessao() as s:
             return [
                 {**_voo_dict(voo), "assentos_livres": disponiveis, "assentos_total": quantidade}
                 for voo, disponiveis, quantidade in s.execute(consulta)
             ]
+
+    def contar(self, incluir_encerrados: bool = False) -> int:
+        consulta = self._filtro_listagem(select(func.count()).select_from(Voo), incluir_encerrados)
+        with sessao() as s:
+            return s.scalar(consulta)
 
     def obter(self, voo_id: int) -> dict | None:
         with sessao() as s:

@@ -196,6 +196,7 @@ function desenharTopo() {
           ${n ? html`<button class="link-botao" type="button" data-acao="ler-todas">Marcar todas como lidas</button>` : ""}
         </header>
         <div class="lista-notificacoes">${listaNotificacoes()}</div>
+        <a class="ver-todas" href="#/notificacoes">Ver todas</a>
       </div>
     </div>
     <div class="suspenso">
@@ -213,15 +214,69 @@ function desenharTopo() {
     </div>`.valor;
 }
 
-function listaNotificacoes() {
-  const itens = estado.notificacoes.itens;
-  if (!itens.length) return html`<p class="vazio" style="border:0;padding:24px 10px">Nenhuma notificação por enquanto.</p>`;
-  return itens.map((n) => html`
+const itemNotificacao = (n) => html`
     <button type="button" class="notificacao ${n.lida ? "" : "nova"}" data-acao="abrir-notificacao" data-id="${n.id}" data-reserva="${n.reserva_id || ""}">
       <strong>${n.titulo}</strong>
       <p>${n.mensagem}</p>
       <time datetime="${n.criada_em}">${dataHora(n.criada_em)}</time>
-    </button>`);
+    </button>`;
+
+function listaNotificacoes() {
+  const itens = estado.notificacoes.itens;
+  if (!itens.length) return html`<p class="vazio" style="border:0;padding:24px 10px">Nenhuma notificação por enquanto.</p>`;
+  return itens.map(itemNotificacao);
+}
+
+const POR_PAGINA = 20;
+
+function paginaPedida(params) {
+  const busca = params || new URLSearchParams(location.hash.split("?")[1] || "");
+  return Math.max(1, Number.parseInt(busca.get("pagina") || "1", 10) || 1);
+}
+
+function navPaginas(base, total, pagina) {
+  const paginas = Math.ceil(total / POR_PAGINA);
+  if (paginas <= 1) return "";
+  const numeros = [...new Set([1, pagina - 2, pagina - 1, pagina, pagina + 1, pagina + 2, paginas])]
+    .filter((n) => n >= 1 && n <= paginas)
+    .sort((a, b) => a - b);
+  const itens = [];
+  numeros.forEach((n, i) => {
+    if (i && n - numeros[i - 1] > 1) itens.push(html`<span class="reticencias">…</span>`);
+    itens.push(n === pagina ? html`<span class="atual" aria-current="page">${n}</span>` : html`<a href="${base}?pagina=${n}">${n}</a>`);
+  });
+  const inicio = Math.min(total, (pagina - 1) * POR_PAGINA + 1);
+  const fim = Math.min(total, pagina * POR_PAGINA);
+  return html`<nav class="paginacao" aria-label="Páginas">
+    <span class="resumo-paginas">${inicio}–${fim} de ${total}</span>
+    ${pagina > 1 ? html`<a href="${base}?pagina=${pagina - 1}" aria-label="Página anterior">‹</a>` : html`<span class="desativado">‹</span>`}
+    ${itens}
+    ${pagina < paginas ? html`<a href="${base}?pagina=${pagina + 1}" aria-label="Próxima página">›</a>` : html`<span class="desativado">›</span>`}
+  </nav>`;
+}
+
+async function telaNotificacoes(params) {
+  const viva = guardaTela();
+  if (!exigirLogin()) return;
+  const pagina = paginaPedida(params);
+  montar(html`
+    <div class="container pagina">
+      <span class="sobretitulo">Sua conta</span>
+      <h1>Notificações</h1>
+      <div id="conteudo-notificacoes" class="carregando">Carregando…</div>
+    </div>`);
+  try {
+    const dados = await api("GET", `/notificacoes?pagina=${pagina}&por_pagina=${POR_PAGINA}`);
+    if (!viva()) return;
+    $("#conteudo-notificacoes").innerHTML = html`
+      ${dados.nao_lidas ? html`<p><button class="botao claro pequeno" type="button" data-acao="ler-todas">Marcar todas como lidas</button></p>` : ""}
+      <div class="painel pagina-notificacoes">${dados.itens.length ? dados.itens.map(itemNotificacao) : html`<p class="vazio">Nenhuma notificação por enquanto.</p>`}</div>
+      ${navPaginas("#/notificacoes", dados.total, pagina)}`.valor;
+    $("#conteudo-notificacoes").classList.remove("carregando");
+  } catch (erro) {
+    if (!viva()) return;
+    $("#conteudo-notificacoes").innerHTML = html`<div class="vazio">${indisponivel(erro) ? "Notificações indisponível no momento" : erro.message}</div>`.valor;
+  }
 }
 
 async function atualizarNotificacoes(silencioso = false) {
@@ -899,7 +954,7 @@ function itemReserva(r, voo) {
 
 const ABAS_ADMIN = [["visao", "Visão geral"], ["voos", "Voos e preços"], ["reservas", "Reservas"], ["pagamentos", "Pagamentos"], ["clientes", "Clientes"]];
 
-async function telaAdmin(aba = "visao") {
+async function telaAdmin(aba = "visao", params) {
   const viva = guardaTela();
   if (!exigirLogin(true)) return;
   montar(html`
@@ -911,7 +966,7 @@ async function telaAdmin(aba = "visao") {
     </div>`);
   try {
     const telas = { visao: adminVisao, voos: adminVoos, reservas: adminReservas, pagamentos: adminPagamentos, clientes: adminClientes };
-    const conteudo = await (telas[aba] || adminVisao)();
+    const conteudo = await (telas[aba] || adminVisao)(paginaPedida(params));
     if (!viva()) return;
     $("#conteudo-admin").innerHTML = conteudo.valor;
     $("#conteudo-admin").classList.remove("carregando");
@@ -964,10 +1019,10 @@ async function adminVisao() {
     </div>`;
 }
 
-async function adminVoos() {
-  const voos = await opcional("/voos?incluir_encerrados=true", "Voos");
-  guardarVoos(voos);
-  const lista = voos.dados || [];
+async function adminVoos(pagina) {
+  const voos = await opcional(`/voos?incluir_encerrados=true&pagina=${pagina}&por_pagina=${POR_PAGINA}`, "Voos");
+  const lista = voos.dados?.itens || [];
+  guardarVoos({ dados: lista });
   return html`
     <div class="grade-admin">
       <div class="painel">
@@ -1016,7 +1071,8 @@ async function adminVoos() {
         </td>
       </tr>
       <tr class="linha-detalhe" id="detalhe-voo-${v.id}" hidden><td colspan="7"></td></tr>`) : html`<tr><td colspan="7">Nenhum voo cadastrado.</td></tr>`}</tbody>
-    </table></div>`;
+    </table></div>
+    ${voos.dados ? navPaginas("#/admin/voos", voos.dados.total, pagina) : ""}`;
 }
 
 async function reservasDoVoo(vooId) {
@@ -1044,10 +1100,10 @@ const formCancelarVoo = (vooId) => html`
     </div>
   </form>`;
 
-async function adminClientes() {
-  const resposta = await opcional("/usuarios", "Clientes");
+async function adminClientes(pagina) {
+  const resposta = await opcional(`/usuarios?pagina=${pagina}&por_pagina=${POR_PAGINA}`, "Clientes");
   if (resposta.aviso) return avisoBloco(resposta.aviso);
-  const usuarios = resposta.dados;
+  const usuarios = resposta.dados.itens;
   return html`<p class="subtitulo">Contas desativadas não conseguem entrar e têm as sessões encerradas na hora. Se um cliente esqueceu a senha, gere uma senha temporária e informe a ele pessoalmente: no primeiro acesso, ele será obrigado a criar uma nova.</p>
     <div id="senha-gerada"></div>
     <div class="tabela-envolta"><table>
@@ -1062,7 +1118,8 @@ async function adminClientes() {
           ${u.papel === "CLIENTE" && u.ativo ? html`<button class="botao claro pequeno" type="button" data-acao="senha-temporaria" data-id="${u.id}" data-nome="${u.nome}">Senha temporária</button>` : ""}
           <button class="botao ${u.ativo ? "perigo" : "claro"} pequeno" type="button" data-acao="usuario-ativo" data-id="${u.id}" data-ativo="${u.ativo ? "" : "1"}">${u.ativo ? "Desativar" : "Reativar"}</button>`}</td>
       </tr>`)}</tbody>
-    </table></div>`;
+    </table></div>
+    ${navPaginas("#/admin/clientes", resposta.dados.total, pagina)}`;
 }
 
 function tabelaReservas(reservas, porId, comAcoes = true) {
@@ -1080,16 +1137,27 @@ function tabelaReservas(reservas, porId, comAcoes = true) {
   </table></div>`;
 }
 
-async function adminReservas() {
-  const [reservas, voos] = await Promise.all([opcional("/reservas", "Reservas"), opcional("/voos?incluir_encerrados=true", "Voos")]);
-  const porId = guardarVoos(voos);
-  return html`<p class="subtitulo">Cancelamentos feitos aqui liberam o assento e geram estorno integral quando a reserva já foi paga.</p>${reservas.aviso ? avisoBloco(reservas.aviso) : tabelaReservas(reservas.dados, porId)}`;
+async function completarVoos(reservas, porId) {
+  const faltam = [...new Set(reservas.map((r) => r.voo_id))].filter((id) => !porId.has(id));
+  const achados = await Promise.all(faltam.map((id) => api("GET", `/voos/${id}`).catch(() => null)));
+  achados.forEach((v) => { if (v) porId.set(v.id, v); });
 }
 
-async function adminPagamentos() {
-  const resposta = await opcional("/pagamentos", "Pagamentos");
+async function adminReservas(pagina) {
+  const [reservas, voos] = await Promise.all([
+    opcional(`/reservas?pagina=${pagina}&por_pagina=${POR_PAGINA}`, "Reservas"), opcional("/voos?incluir_encerrados=true", "Voos"),
+  ]);
+  const porId = guardarVoos(voos);
+  if (!reservas.aviso) await completarVoos(reservas.dados.itens, porId);
+  return html`<p class="subtitulo">Cancelamentos feitos aqui liberam o assento e geram estorno integral quando a reserva já foi paga.</p>${reservas.aviso
+    ? avisoBloco(reservas.aviso)
+    : html`${tabelaReservas(reservas.dados.itens, porId)}${navPaginas("#/admin/reservas", reservas.dados.total, pagina)}`}`;
+}
+
+async function adminPagamentos(pagina) {
+  const resposta = await opcional(`/pagamentos?pagina=${pagina}&por_pagina=${POR_PAGINA}`, "Pagamentos");
   if (resposta.aviso) return avisoBloco(resposta.aviso);
-  const pagamentos = resposta.dados;
+  const pagamentos = resposta.dados.itens;
   return html`<div class="tabela-envolta"><table>
     <thead><tr><th>Reserva</th><th>Valor</th><th>Status</th><th>Cartão</th><th>Tentativas</th><th>Prazo</th><th>Pago em</th></tr></thead>
     <tbody>${pagamentos.length ? pagamentos.map((p) => {
@@ -1102,7 +1170,8 @@ async function adminPagamentos() {
         <td>${dataHora(p.prazo)}</td><td>${dataHora(p.pago_em)}</td>
       </tr>`;
     }) : html`<tr><td colspan="7">Nenhum pagamento.</td></tr>`}</tbody>
-  </table></div>`;
+  </table></div>
+  ${navPaginas("#/admin/pagamentos", resposta.dados.total, pagina)}`;
 }
 
 /* ---------- Minha conta ---------- */
@@ -1287,7 +1356,8 @@ const ROTAS = [
   [/^\/pagamento\/(\d+)$/, (p, id) => telaPagamento(+id)],
   [/^\/bilhete\/(\d+)$/, (p, id) => telaBilhete(+id)],
   [/^\/minhas-reservas$/, () => telaMinhasReservas()],
-  [/^\/admin(?:\/(\w+))?$/, (p, aba) => telaAdmin(aba)],
+  [/^\/admin(?:\/(\w+))?$/, (p, aba) => telaAdmin(aba, p)],
+  [/^\/notificacoes$/, (p) => telaNotificacoes(p)],
   [/^\/politicas$/, (p, _, ancora) => telaPoliticas(ancora)],
 ];
 
@@ -1342,10 +1412,11 @@ const ACOES = {
     location.hash = "#/";
     rotear();
   },
-  async "ler-todas"() {
+  async "ler-todas"(botao) {
     await api("POST", "/notificacoes/lidas").catch(() => null);
     await atualizarNotificacoes();
-    $("#painel-notificacoes").hidden = false;
+    if (botao?.closest("#painel-notificacoes")) $("#painel-notificacoes").hidden = false;
+    if (location.hash.startsWith("#/notificacoes")) telaNotificacoes();
   },
   async "abrir-notificacao"(botao) {
     await api("POST", `/notificacoes/${botao.dataset.id}/lida`).catch(() => null);

@@ -2,7 +2,7 @@ import threading
 import time
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.banco import agora, iso_utc, sessao
 from app.barramento import Barramento
@@ -17,6 +17,7 @@ from app.eventos import (
     ReservaCriada,
 )
 from app.modulos.pagamentos import gateway
+from app.paginacao import Pagina, recortar
 from app.modulos.pagamentos.models import (
     AGUARDANDO,
     AGUARDANDO_ASSENTO,
@@ -149,9 +150,13 @@ class PagamentoService:
             tentativas = list(s.scalars(select(Tentativa).where(Tentativa.cobranca_id == cobranca.id).order_by(Tentativa.id)))
             return _cobranca_dict(cobranca, tentativas)
 
-    def listar(self) -> list[dict]:
+    def contar(self) -> int:
         with sessao() as s:
-            cobrancas = list(s.scalars(select(Cobranca).order_by(Cobranca.id.desc()).limit(300)))
+            return s.scalar(select(func.count()).select_from(Cobranca))
+
+    def listar(self, pagina: Pagina | None = None) -> list[dict]:
+        with sessao() as s:
+            cobrancas = list(s.scalars(recortar(select(Cobranca).order_by(Cobranca.id.desc()), pagina, 300)))
             tentativas: dict[int, list[Tentativa]] = {}
             if cobrancas:
                 consulta = select(Tentativa).where(Tentativa.cobranca_id.in_([c.id for c in cobrancas])).order_by(Tentativa.id)

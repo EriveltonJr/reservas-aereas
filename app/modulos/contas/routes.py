@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.contratos import UsuarioAutenticado
 from app.interno import criar_router_interno
+from app.paginacao import Pagina, pagina_de, pagina_opcional
 from app.modulos.contas.service import (
     ContaDesativada,
     ContaJaExiste,
@@ -216,8 +217,13 @@ def criar_router_admin(servico: ContaService) -> APIRouter:
     router = APIRouter(prefix="/usuarios", tags=["contas"])
 
     @router.get("")
-    def listar(_admin: UsuarioAutenticado = Depends(exigir_admin)) -> list[dict]:
-        return servico.listar_usuarios()
+    def listar(
+        _admin: UsuarioAutenticado = Depends(exigir_admin),
+        pagina: Pagina | None = Depends(pagina_opcional),
+    ) -> list[dict] | dict:
+        if pagina is None:
+            return servico.listar_usuarios()
+        return pagina_de(servico.listar_usuarios(pagina), servico.contar_usuarios(), pagina)
 
     def mudar(usuario_id: int, ativo: bool, admin: UsuarioAutenticado) -> dict:
         try:

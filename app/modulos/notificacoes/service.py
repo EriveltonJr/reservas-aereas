@@ -10,6 +10,7 @@ from app.eventos import (
     ReservaCriada,
 )
 from app.modulos.notificacoes.models import Notificacao
+from app.paginacao import Pagina, recortar
 from app.politicas import PRAZO_ESTORNO_DIAS_UTEIS, PRAZO_PAGAMENTO_MINUTOS
 
 
@@ -52,12 +53,17 @@ class NotificacaoService:
         self._admin(evento.reserva_id, "ESTORNO", "Estorno solicitado",
                     f"Reserva #{evento.reserva_id}: {brl(evento.valor)} a devolver ao cliente.")
 
-    def listar(self, usuario: UsuarioAutenticado) -> dict:
+    def listar(self, usuario: UsuarioAutenticado, pagina: Pagina | None = None) -> dict:
         filtro = self._filtro(usuario)
         with sessao() as s:
-            itens = s.scalars(select(Notificacao).where(filtro).order_by(Notificacao.id.desc()).limit(50))
+            itens = s.scalars(recortar(select(Notificacao).where(filtro).order_by(Notificacao.id.desc()), pagina, 50))
             nao_lidas = s.scalar(select(func.count()).select_from(Notificacao).where(filtro, Notificacao.lida.is_(False)))
+            extra = {}
+            if pagina is not None:
+                total = s.scalar(select(func.count()).select_from(Notificacao).where(filtro))
+                extra = {"total": total, "pagina": pagina.numero, "por_pagina": pagina.tamanho}
             return {
+                **extra,
                 "nao_lidas": nao_lidas,
                 "itens": [
                     {

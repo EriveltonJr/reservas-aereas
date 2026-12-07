@@ -1,7 +1,7 @@
 import secrets
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.banco import agora, iso_utc, sessao
 from app.barramento import Barramento
@@ -16,6 +16,7 @@ from app.eventos import (
     VooCancelado,
 )
 from app.modulos.reservas.models import CANCELADA, CONFIRMADA, PENDENTE, Reserva
+from app.paginacao import Pagina, recortar
 from app.politicas import CANCELAMENTO_GRATUITO_HORAS, PRAZO_PAGAMENTO_MINUTOS
 
 ALFABETO_LOCALIZADOR = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -95,12 +96,19 @@ class ReservaService:
                 return None
             return _reserva_dict(reserva)
 
-    def listar(self, usuario: UsuarioAutenticado) -> list[dict]:
-        consulta = select(Reserva).order_by(Reserva.id.desc()).limit(300)
+    def listar(self, usuario: UsuarioAutenticado, pagina: Pagina | None = None) -> list[dict]:
+        consulta = select(Reserva).order_by(Reserva.id.desc())
         if not usuario.admin:
             consulta = consulta.where(Reserva.conta_id == usuario.id)
         with sessao() as s:
-            return [_reserva_dict(reserva) for reserva in s.scalars(consulta)]
+            return [_reserva_dict(reserva) for reserva in s.scalars(recortar(consulta, pagina, 300))]
+
+    def contar(self, usuario: UsuarioAutenticado) -> int:
+        consulta = select(func.count()).select_from(Reserva)
+        if not usuario.admin:
+            consulta = consulta.where(Reserva.conta_id == usuario.id)
+        with sessao() as s:
+            return s.scalar(consulta)
 
     def solicitar_cancelamento(self, reserva_id: int, usuario: UsuarioAutenticado) -> dict:
         with sessao() as s:

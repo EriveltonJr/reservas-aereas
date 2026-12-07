@@ -11,6 +11,7 @@ from app.modulos.pagamentos.service import (
     PagamentoNegado,
     PagamentoService,
 )
+from app.paginacao import Pagina, pagina_de, pagina_opcional
 from app.seguranca import exigir_admin, exigir_usuario
 
 NAO_ENCONTRADO = "Pagamento não encontrado"
@@ -55,8 +56,13 @@ def criar_router(servico: PagamentoService) -> APIRouter:
     router = APIRouter(prefix="/pagamentos", tags=["pagamentos"])
 
     @router.get("")
-    def listar(_admin: UsuarioAutenticado = Depends(exigir_admin)) -> list[dict]:
-        return servico.listar()
+    def listar(
+        _admin: UsuarioAutenticado = Depends(exigir_admin),
+        pagina: Pagina | None = Depends(pagina_opcional),
+    ) -> list[dict] | dict:
+        if pagina is None:
+            return servico.listar()
+        return pagina_de(servico.listar(pagina), servico.contar(), pagina)
 
     @router.get("/{reserva_id}")
     def obter(reserva_id: int, usuario: UsuarioAutenticado = Depends(exigir_usuario)) -> dict:

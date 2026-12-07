@@ -4,6 +4,7 @@ from app.contratos import UsuarioAutenticado
 from app.eventos import PagamentoEstornado, PagamentoRecusado, ReservaCancelada, ReservaConfirmada, ReservaCriada
 from app.modulos.notificacoes import models
 from app.modulos.notificacoes.service import NotificacaoService
+from app.paginacao import Pagina, pagina_opcional
 from app.seguranca import exigir_usuario
 
 
@@ -19,8 +20,11 @@ def registrar(app, bus, container) -> None:
     router = APIRouter(prefix="/notificacoes", tags=["notificacoes"])
 
     @router.get("")
-    def listar(usuario: UsuarioAutenticado = Depends(exigir_usuario)) -> dict:
-        return servico.listar(usuario)
+    def listar(
+        usuario: UsuarioAutenticado = Depends(exigir_usuario),
+        pagina: Pagina | None = Depends(pagina_opcional),
+    ) -> dict:
+        return servico.listar(usuario, pagina)
 
     @router.post("/lidas", status_code=status.HTTP_204_NO_CONTENT)
     def marcar_todas(usuario: UsuarioAutenticado = Depends(exigir_usuario)) -> None:

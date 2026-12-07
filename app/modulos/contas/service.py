@@ -6,7 +6,7 @@ import threading
 from collections.abc import Callable
 from datetime import timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.banco import agora, iso_utc, sessao
@@ -15,6 +15,7 @@ from app.contratos import PerfisContrato, UsuarioAutenticado
 from app.imagens import ImagemInvalida, validar_imagem
 from app.modulos.contas.models import ADMIN, CLIENTE, FotoPerfil, Sessao, Usuario
 from app.modulos.contas.perfis import CAMPOS_PESSOAIS, PerfisLocais, perfil_vazio
+from app.paginacao import Pagina, recortar
 from app.politicas import BLOQUEIO_LOGIN_MINUTOS, SESSAO_HORAS, TENTATIVAS_LOGIN
 from app.seguranca import gerar_hash_senha, hash_token, verificar_senha
 
@@ -214,12 +215,14 @@ class ContaService:
             s.execute(delete(Sessao).where(Sessao.usuario_id == usuario_id))
             s.commit()
 
-    def listar_usuarios(self) -> list[dict]:
+    def contar_usuarios(self) -> int:
         with sessao() as s:
-            usuarios = [
-                u for u in s.scalars(select(Usuario).order_by(Usuario.id.desc()).limit(500))
-                if not u.email.endswith(DOMINIO_ENCERRADAS)
-            ]
+            return s.scalar(select(func.count()).select_from(Usuario).where(Usuario.email.not_like(f"%{DOMINIO_ENCERRADAS}")))
+
+    def listar_usuarios(self, pagina: Pagina | None = None) -> list[dict]:
+        consulta = select(Usuario).where(Usuario.email.not_like(f"%{DOMINIO_ENCERRADAS}")).order_by(Usuario.id.desc())
+        with sessao() as s:
+            usuarios = list(s.scalars(recortar(consulta, pagina, 500)))
         try:
             pessoais = self._perfis().obter([u.id for u in usuarios])
         except ServicoIndisponivel:

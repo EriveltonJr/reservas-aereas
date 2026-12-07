@@ -6,6 +6,7 @@ from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_v
 
 from app.contratos import UsuarioAutenticado
 from app.modulos.voos.service import CancelamentoDeVooNaoPermitido, VooJaExiste, VooNaoEncontrado, VooService
+from app.paginacao import Pagina, pagina_de, pagina_opcional
 from app.seguranca import exigir_admin, usuario_opcional
 
 NumeroAssento = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,3}[A-Z]$")]
@@ -68,8 +69,12 @@ def criar_router(servico: VooService) -> APIRouter:
     def listar_voos(
         incluir_encerrados: bool = False,
         usuario: UsuarioAutenticado | None = Depends(usuario_opcional),
-    ) -> list[dict]:
-        return servico.listar(incluir_encerrados and usuario is not None and usuario.admin)
+        pagina: Pagina | None = Depends(pagina_opcional),
+    ) -> list[dict] | dict:
+        todos = incluir_encerrados and usuario is not None and usuario.admin
+        if pagina is None:
+            return servico.listar(todos)
+        return pagina_de(servico.listar(todos, pagina), servico.contar(todos), pagina)
 
     @router.get("/{voo_id}")
     def obter_voo(voo_id: int) -> dict:

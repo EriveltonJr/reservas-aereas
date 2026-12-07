@@ -8,6 +8,7 @@ from app.modulos.reservas.service import (
     ReservaNaoEncontrada,
     ReservaService,
 )
+from app.paginacao import Pagina, pagina_de, pagina_opcional
 from app.seguranca import exigir_usuario
 
 NAO_ENCONTRADA = "Reserva não encontrada"
@@ -34,8 +35,13 @@ def criar_router(servico: ReservaService) -> APIRouter:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Documento do passageiro inválido")
 
     @router.get("")
-    def listar_reservas(usuario: UsuarioAutenticado = Depends(exigir_usuario)) -> list[dict]:
-        return servico.listar(usuario)
+    def listar_reservas(
+        usuario: UsuarioAutenticado = Depends(exigir_usuario),
+        pagina: Pagina | None = Depends(pagina_opcional),
+    ) -> list[dict] | dict:
+        if pagina is None:
+            return servico.listar(usuario)
+        return pagina_de(servico.listar(usuario, pagina), servico.contar(usuario), pagina)
 
     @router.get("/{reserva_id}")
     def obter_reserva(reserva_id: int, usuario: UsuarioAutenticado = Depends(exigir_usuario)) -> dict:

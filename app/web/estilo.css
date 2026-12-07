@@ -93,6 +93,16 @@ main:focus { outline: none; }
 .painel-suspenso header strong { font-size: 1rem; }
 .link-botao { background: none; border: 0; color: var(--petroleo); font-weight: 600; cursor: pointer; padding: 4px; font-size: .85rem; }
 .lista-notificacoes { max-height: 380px; overflow-y: auto; }
+.ver-todas { display: block; text-align: center; padding: 10px; margin-top: 4px; border-top: 1px solid var(--borda); color: var(--petroleo); font-weight: 600; text-decoration: none; }
+.ver-todas:hover { color: var(--petroleo-escuro); }
+.pagina-notificacoes { padding: 8px; }
+.paginacao { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin: 18px 0 4px; }
+.paginacao .resumo-paginas { margin-right: auto; color: var(--tinta-suave); font-size: .88rem; }
+.paginacao a, .paginacao .atual, .paginacao .desativado { min-width: 38px; height: 38px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--borda); border-radius: 12px; background: var(--branco); color: var(--tinta); text-decoration: none; font-weight: 600; }
+.paginacao a:hover { border-color: var(--petroleo); color: var(--petroleo); }
+.paginacao .atual { background: var(--petroleo); border-color: var(--petroleo); color: var(--branco); }
+.paginacao .desativado { opacity: .4; }
+.paginacao .reticencias { padding: 0 4px; color: var(--tinta-suave); }
 .notificacao { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 12px 10px; border-radius: 12px; cursor: pointer; }
 .notificacao:hover { background: var(--areia); }
 .notificacao.nova { background: #f2fbf9; }
